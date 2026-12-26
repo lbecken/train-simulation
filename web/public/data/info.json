@@ -30,5 +30,55 @@
   "lines": 32465,
   "vertices": 132016,
   "bytes": 442833
+ },
+ "quality": {
+  "train": {
+   "hops": 211601,
+   "matched": 99.6,
+   "straight": 0.04,
+   "none": 0.36,
+   "detour": 0.02,
+   "too_slow": 1.13
+  },
+  "tram": {
+   "hops": 18639,
+   "matched": 99.99,
+   "straight": 0.01,
+   "none": 0.0,
+   "detour": 0.01,
+   "too_slow": 0.18
+  },
+  "bus": {
+   "hops": 325985,
+   "matched": 97.99,
+   "straight": 0.04,
+   "none": 1.97,
+   "detour": 0.01,
+   "too_slow": 1.14
+  },
+  "boat": {
+   "hops": 1396,
+   "matched": 100.0,
+   "straight": 0.0,
+   "none": 0.0,
+   "detour": 0.01,
+   "too_slow": 12.93
+  },
+  "funicular": {
+   "hops": 184,
+   "matched": 99.99,
+   "straight": 0.01,
+   "none": 0.0,
+   "detour": 0.0,
+   "too_slow": 0.0
+  },
+  "cable": {
+   "hops": 681,
+   "matched": 0.0,
+   "straight": 100.0,
+   "none": 0.0,
+   "detour": 0.0,
+   "too_slow": 0.09
+  }
  }
 }

@@ -129,8 +129,9 @@ let drawn = 0, ticked = 0, pace = 16
 function tick(real: number) {
   requestAnimationFrame(tick)
   // slow devices get movement computed further ahead, so that it never runs out between two pictures
-  pace += (Math.min(1500, real - ticked) - pace) * 0.2
+  const gap = real - ticked
   ticked = real
+  if (gap < 1000) pace = Math.max(gap, pace + (gap - pace) * 0.1) // longer gaps mean the page was hidden
   const clock = s.run.clock, now = clock.now(), f = layer.frame
   if (next && now >= next.from) { layer.setFrame(next); next = null }
   const still = clock.paused && !clock.live, span = still ? 0 : clock.speed * Math.max(0.25, (pace * 3) / 1000, 1 / clock.speed)

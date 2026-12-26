@@ -1,4 +1,4 @@
-// Drives the built app in a real browser. Usage: vite preview --port 4173 & node test/browser.mjs
+// Drives the built app in a real browser. Usage: vite preview --port 4173 & node test/browser.mjs [journey|controls|touch]
 import { createRequire } from 'node:module'
 const { chromium } = createRequire(import.meta.url)('playwright')
 const proxy = process.env.HTTPS_PROXY, url = process.env.APP_URL ?? 'http://127.0.0.1:4173/'
@@ -86,6 +86,7 @@ async function touch() {
   check('no errors on the phone', !p.problems.length, p.problems.join(' | '))
 }
 
-await Promise.all([journey(), controls(), touch()].map((x) => x.catch((e) => check('run', false, e.message.slice(0, 300)))))
+const all = { journey, controls, touch }, wanted = process.argv.slice(2)
+await Promise.all(Object.keys(all).filter((k) => !wanted.length || wanted.includes(k)).map((k) => all[k]().catch((e) => check('run', false, e.message.slice(0, 300)))))
 await browser.close()
 process.exit(failed ? 1 : 0)
