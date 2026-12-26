@@ -4,7 +4,7 @@ A web app that shows every train, bus, tram, boat and cable car in Switzerland m
 tracks, roads and lakes, driven by the official 2027 timetable and the current Swiss time.
 Pick a region or a station, watch it in 3D, and read its departure board.
 
-Status: research and feasibility are done. No app code exists yet. Official track heights and tunnel data are still being checked and will be added here.
+Status: research and feasibility are done. No app code exists yet.
 
 ![Every train in Switzerland, computed from the 2027 timetable](images/feasibility-2027-01-12.png)
 
@@ -91,6 +91,25 @@ All numbers come from the timetable published on 19 December 2026.
 - **Single track.** Opposing trains must meet in a passing loop. A build step assigns loops and
   reports what it could not resolve.
 
+### Geography
+
+All of these are free, and the web layers load in a browser without a key.
+
+| What | Source | Note |
+|---|---|---|
+| Track routes, platforms, line speeds | OpenStreetMap | Used for the routing test; 92% of main track has a speed limit |
+| Track heights, bridges, tunnels | swisstopo swissTLM3D | Every single track in 3D; on the surface it matches the terrain closely |
+| Exact platform edges | data.sbb.ch | Platform numbers for 978 stations |
+| Terrain, buildings, trees | swisstopo 3D tiles | Buildings have no textures, but include station halls and platform roofs |
+| Aerial photo, relief, base map | swisstopo | Free within a fair-use limit |
+| Boat routes | OpenStreetMap | The official data has only short ferries, no lake cruises |
+
+- **Long tunnels need hand-made height profiles.** The official data draws them as straight
+  lines. In the Gotthard Base Tunnel it is up to about 140 m too low, because the real tunnel
+  climbs to a high point inside the mountain.
+- **Buildings are heavy.** The area within 500 m of Zürich HB is about 4 MB plus a 12.5 MB
+  index. The build step cuts its own tiles along the railway lines.
+
 ### Technology
 
 | Part | Choice | Why |
@@ -137,8 +156,8 @@ Each phase ends with something you can open and use.
 | Trains meeting head-on on one track | Loop assignment in the build; count failures and fail the check if they rise |
 | 0.2% of hops take an absurd detour because of a gap in the map | Detect by length and speed; correct in a small override file |
 | Bus routing over all roads is untested | Test early in phase 1; straight lines between stops as fallback |
-| 3D speed on ordinary laptops and phones is unknown | Measure on real devices at the start of phase 2 |
-| Tunnels: terrain has no holes | Cut-away edges and an x-ray view of the tunnels |
+| 3D speed on ordinary laptops and phones is unknown, and building data is heavy | Pre-cut tiles; measure on real devices at the start of phase 2 |
+| Tunnels: terrain has no holes, and official heights inside long tunnels are wrong | Cut-away edges and an x-ray view; height profiles entered by hand for the long base tunnels |
 | Formation data covers SBB only | Default train type per line for the other operators |
 | Broken or late timetable export | Validate, keep the last good version |
 
