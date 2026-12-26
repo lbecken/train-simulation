@@ -1,0 +1,392 @@
+// The simulation: where is every vehicle at a given moment, and what does a station's board say.
+// Pure functions over the packed timetable, so it can run in a worker and in tests.
+import { parse, type Formation } from './data'
+
+export const enum Mode { Train, Tram, Bus, Boat, Funicular, Cable }
+export const enum Group { Long, Inter, RegioExpress, Suburban, Regional, Tram, Bus, Boat, Cable }
+export const GROUPS = 9
+
+export const lonToX = (lon: number) => (lon + 180) / 360
+export const latToY = (lat: number) => 0.5 - Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) / (2 * Math.PI)
+export const xToLon = (x: number) => x * 360 - 180
+export const yToLat = (y: number) => (Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) * 180) / Math.PI
+/** Metres per mercator unit at a mercator y. */
+export const metresAt = (y: number) => 40075016.686 / Math.cosh(Math.PI * (1 - 2 * y))
+
+const LONG = new Set(['IC', 'EC', 'ICE', 'TGV', 'RJX', 'RJ', 'NJ', 'EN', 'ICN'])
+export function groupOf(mode: number, cat: string): Group {
+  if (mode === Mode.Tram) return Group.Tram
+  if (mode === Mode.Bus) return Group.Bus
+  if (mode === Mode.Boat) return Group.Boat
+  if (mode === Mode.Funicular || mode === Mode.Cable) return Group.Cable
+  if (LONG.has(cat)) return Group.Long
+  if (cat === 'IR' || cat === 'PE') return Group.Inter
+  if (cat === 'RE' || cat === 'TER') return Group.RegioExpress
+  if (cat === 'S' || cat === 'SN') return Group.Suburban
+  return Group.Regional
+}
+// Length in metres where no formation is published: typical values, shown as such in the interface.
+const TYPICAL = [200, 180, 100, 75, 50, 37, 13, 40, 6]
+const CAR = [25, 25, 25, 19, 17, 7.5, 13, 40, 6]
+const DWELL = [40, 15, 12, 60, 30, 20]
+/** Brisk average speed between two stops, metres per second. */
+const BRISK = [35, 11, 17, 8, 8, 8]
+const LAYOVER = [240, 60, 45, 240, 60, 30]
+
+export interface BoardRow { key: number; time: number; line: string; cat: string; group: number; mode: number; place: string; via: string[]; platform: string; number: number; stop: string; day: number }
+export interface StopInfo { name: string; station: number; arr: number; dep: number; platform: string; passed: boolean }
+export interface VehicleInfo {
+  key: number; line: string; cat: string; group: number; mode: number; number: number; operator: string; to: string; from: string
+  stops: StopInfo[]; next: number; standing: boolean; speed: number; toNext: number; progress: number; formation: Formation | null; length: number; day: number
+  x: number; y: number; visible: boolean
+}
+export interface Hit { pack: number; station: number; name: string; x: number; y: number; visits: number }
+export interface Spot { x: number; y: number; angle: number; hop: number; vertex: number; along: number; standing: boolean }
+
+export interface Vehicle {
+  key: number; trip: number; mode: number; group: number; first: number; count: number
+  arr: Float64Array; dep: Float64Array; length: number; cursor: number
+}
+
+const TRIPS = 2 ** 21
+export const makeKey = (pack: number, trip: number, day: number) => pack + 2 * (trip + TRIPS * (day + 1))
+export const keyPack = (key: number) => key % 2
+export const keyTrip = (key: number) => Math.floor(key / 2) % TRIPS
+export const keyDay = (key: number) => Math.floor(key / 2 / TRIPS) - 1
+
+export const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+
+export class Fleet {
+  readonly meta
+  readonly strings: string[]
+  readonly stationName; readonly stationX: Float64Array; readonly stationY: Float64Array; readonly stationVisits; readonly stationUic
+  readonly stopStation; readonly stopPlatform
+  readonly patternMode; readonly patternStart; readonly patternStop; readonly patternPath
+  readonly pathStart; readonly pathTime; readonly px: Float64Array; readonly py: Float64Array; readonly pathLength
+  readonly timeStart; readonly timeValue; readonly timeEnd: Int32Array
+  readonly label; readonly labels: number; readonly labelGroup: Uint8Array
+  readonly service; readonly serviceBytes: number
+  readonly tripPattern; readonly tripTime; readonly tripT0; readonly tripService; readonly tripLabel: Int32Array; readonly tripNumber; readonly tripFlag; readonly tripFormation
+  readonly patternTrip: Int32Array
+  private seconds = new Map<number, number>()
+  private stationCalls?: { start: Int32Array; pattern: Int32Array; index: Int32Array }
+  private days = new Map<number, { trip: Int32Array; start: Int32Array; end: Int32Array }>()
+  active = new Map<number, Vehicle>()
+  private names?: string[]
+
+  constructor(buffer: ArrayBuffer | ReturnType<typeof parse>, readonly pack: number) {
+    const file = buffer instanceof ArrayBuffer ? parse(buffer) : buffer
+    const i32 = (n: string) => file.get(n) as Int32Array
+    this.meta = file.meta; this.strings = file.meta.strings
+    this.stationName = i32('stationName'); this.stationVisits = i32('stationVisits'); this.stationUic = i32('stationUic')
+    this.stationX = Float64Array.from(i32('stationLon'), (v) => lonToX(v / 1e6)); this.stationY = Float64Array.from(i32('stationLat'), (v) => latToY(v / 1e6))
+    this.stopStation = i32('stopStation'); this.stopPlatform = i32('stopPlatform')
+    this.patternMode = file.get('patternMode'); this.patternStart = i32('patternStart'); this.patternStop = i32('patternStop'); this.patternPath = i32('patternPath')
+    this.pathStart = i32('pathStart'); this.pathTime = file.get('pathTime') as Uint16Array; this.pathLength = i32('pathLength')
+    this.px = Float64Array.from(i32('pathLon'), (v) => lonToX(v / 1e6)); this.py = Float64Array.from(i32('pathLat'), (v) => latToY(v / 1e6))
+    this.timeStart = i32('timeStart'); this.timeValue = file.get('timeValue') as Uint16Array
+    this.timeEnd = new Int32Array(this.timeStart.length - 1)
+    for (let i = 0; i < this.timeEnd.length; i++) { let t = 0; for (let k = this.timeStart[i]!; k < this.timeStart[i + 1]!; k++) t += this.timeValue[k]!; this.timeEnd[i] = t }
+    this.label = i32('label'); this.labels = this.label.length / 4
+    this.service = file.get('service') as Uint8Array; this.serviceBytes = Math.ceil(this.meta.days / 8)
+    this.tripPattern = i32('tripPattern'); this.tripTime = i32('tripTime'); this.tripT0 = i32('tripT0'); this.tripService = i32('tripService')
+    this.tripLabel = i32('tripLabel'); this.tripNumber = i32('tripNumber'); this.tripFlag = i32('tripFlag'); this.tripFormation = i32('tripFormation')
+    this.labelGroup = new Uint8Array(this.labels)
+    this.patternTrip = new Int32Array(this.patternMode.length + 1)
+    for (const p of this.tripPattern) this.patternTrip[p + 1]!++
+    for (let i = 0; i < this.patternMode.length; i++) this.patternTrip[i + 1]! += this.patternTrip[i]!
+    for (let i = 0; i < this.tripLabel.length; i++) { const l = this.tripLabel[i]!; this.labelGroup[l] = groupOf(this.patternMode[this.tripPattern[i]!]!, this.text(l, 1)) }
+    const number = i32('secNumber'), station = i32('secStation'), time = i32('secTime'), departure = file.get('secDeparture')
+    for (let i = 0; i < number.length; i++) this.seconds.set((number[i]! * 8192 + station[i]!) * 2 + departure[i]!, time[i]!)
+  }
+
+  text(label: number, part: 0 | 1 | 2 | 3) { return this.strings[this.label[part * this.labels + label]!]! }
+  station(i: number) { return this.strings[this.stationName[i]!]! }
+  platform(stop: number) { return this.strings[this.stopPlatform[stop]!]! }
+  runs(trip: number, day: number) { return day >= 0 && day < this.meta.days && ((this.service[this.tripService[trip]! * this.serviceBytes + (day >> 3)]! >> (day & 7)) & 1) === 1 }
+
+  /** All services of one timetable day, in minutes after midnight. */
+  day(day: number) {
+    const known = this.days.get(day)
+    if (known) return known
+    const trips: number[] = []
+    for (let i = 0; i < this.tripPattern.length; i++) if (this.runs(i, day)) trips.push(i)
+    const trip = Int32Array.from(trips), start = trip.map((t) => this.tripT0[t]!), end = trip.map((t) => this.tripT0[t]! + this.timeEnd[this.tripTime[t]!]!)
+    const made = { trip, start, end }
+    if (this.days.size > 3) this.days.delete(this.days.keys().next().value!)
+    this.days.set(day, made)
+    return made
+  }
+
+  /** Timetable minutes for every stop: [arrival, departure, ...]. */
+  minutes(trip: number) {
+    const k = this.tripTime[trip]!, a = this.timeStart[k]!, n = this.timeStart[k + 1]! - a, out = new Int32Array(n)
+    for (let i = 0, t = this.tripT0[trip]!; i < n; i++) out[i] = t += this.timeValue[a + i]!
+    return out
+  }
+
+  /** Turns whole-minute times into a movement in seconds: planned seconds where published, short stops, no two events at once. */
+  vehicle(trip: number, day: number): Vehicle {
+    const pattern = this.tripPattern[trip]!, first = this.patternStart[pattern]!, count = this.patternStart[pattern + 1]! - first, mode = this.patternMode[pattern]!
+    const m = this.minutes(trip), arr = new Float64Array(count), dep = new Float64Array(count), number = this.tripNumber[trip]!, form = this.tripFormation[trip]!
+    const exact = (stop: number, departure: 0 | 1, planned: number) => {
+      if (!form) return -1
+      const s = this.seconds.get((number * 8192 + this.stopStation[this.patternStop[first + stop]!]!) * 2 + departure)
+      if (s === undefined) return -1
+      const near = s + Math.round((planned - s) / 86400) * 86400
+      return Math.abs(near - planned) <= 150 ? near : -1
+    }
+    const metres = (i: number) => { const p = this.patternPath[first + i]!; return p < 0 ? 0 : this.pathLength[p]! }
+    // stops that share a minute get a part of it that matches the distance between them
+    for (let i = 0; i < count;) {
+      const minute = m[2 * i + 1]!
+      let j = i + 1
+      while (j < count && m[2 * j]! === minute && m[2 * j + 1]! === minute) j++
+      let total = 0
+      for (let k = i; k < Math.min(j, count - 1); k++) total += metres(k) + 60
+      const span = (j < count ? m[2 * j]! - minute : 1) * 60
+      for (let k = i, d = 0; k < j; k++) { dep[k] = minute * 60 + Math.min(59, total ? (span * d) / total : 0); d += metres(k) + 60 }
+      i = j
+    }
+    const dwell = DWELL[mode]!, brisk = BRISK[mode]!
+    for (let i = 0; i < count; i++) {
+      const e = exact(i, 1, m[2 * i + 1]! * 60)
+      if (e >= 0) dep[i] = e
+      if (!i) continue
+      // a tight minute may run late into the next one, but never past the printed minute if it can be avoided
+      const need = dep[i - 1]! + metres(i - 1) / brisk + dwell * 0.5
+      if (e < 0 && dep[i]! < need) dep[i] = Math.max(dep[i]!, Math.min(need, m[2 * i + 1]! * 60 + 59))
+      if (dep[i]! < dep[i - 1]! + 8) dep[i] = dep[i - 1]! + 8
+    }
+    arr[0] = dep[0]!
+    for (let i = 1; i < count; i++) {
+      const prev = dep[i - 1]!, gap = dep[i]! - prev, a = m[2 * i]!, waits = m[2 * i + 1]! > a
+      let t = waits ? exact(i, 0, a * 60) : -1
+      if (t < 0) t = waits ? a * 60 : i === count - 1 ? Math.max(a * 60, dep[i]!) : dep[i]! - Math.min(dwell, gap * 0.35)
+      arr[i] = Math.min(Math.max(t, prev + Math.min(20, gap * 0.6)), dep[i]!)
+    }
+    const group = this.labelGroup[this.tripLabel[trip]!]!, f = this.meta.formations[form]
+    return { key: makeKey(this.pack, trip, day), trip, mode, group, first, count, arr, dep, length: f ? f.length : TYPICAL[group]!, cursor: 0 }
+  }
+
+  /** Brings the set of running vehicles up to date. `sec` counts from midnight of `day`. */
+  update(day: number, sec: number) {
+    const seen = new Set<number>()
+    for (const back of [0, 1]) {
+      if (day - back < 0 || day - back >= this.meta.days) continue
+      const d = this.day(day - back), t = sec + back * 86400
+      for (let i = 0; i < d.trip.length; i++) {
+        if (d.start[i]! * 60 - 240 > t || d.end[i]! * 60 + 240 < t) continue
+        const trip = d.trip[i]!, wait = LAYOVER[this.patternMode[this.tripPattern[trip]!]!]!
+        if (d.start[i]! * 60 - wait > t || d.end[i]! * 60 + wait < t) continue
+        const key = makeKey(this.pack, trip, day - back)
+        seen.add(key)
+        if (!this.active.has(key)) this.active.set(key, this.vehicle(trip, day - back))
+      }
+    }
+    for (const key of this.active.keys()) if (!seen.has(key)) this.active.delete(key)
+  }
+
+  /** Position at `t` seconds after midnight of the vehicle's own day. Null while it is outside the mapped area. */
+  locate(v: Vehicle, t: number): Spot | null {
+    const last = v.count - 1
+    let i = v.cursor
+    if (i > last || t < v.arr[i]!) i = 0
+    while (i < last && t >= v.arr[i + 1]!) i++
+    v.cursor = i
+    const standing = t <= v.dep[i]! || i === last
+    let hop = Math.min(i, last - 1), path = this.patternPath[v.first + hop]!, atEnd = i === last
+    if (path < 0 && standing && i > 0 && i <= last) { hop = i - 1; path = this.patternPath[v.first + hop]!; atEnd = true }
+    if (path < 0) return null
+    const a = this.pathStart[path]!, b = this.pathStart[path + 1]! - 1
+    if (standing) {
+      const k = atEnd ? b - 1 : a
+      return this.spot(k, atEnd ? 1 : 0, hop, true)
+    }
+    const f = ((t - v.dep[i]!) / (v.arr[i + 1]! - v.dep[i]!)) * 65535
+    let lo = a, hi = b
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (this.pathTime[mid]! <= f) lo = mid; else hi = mid }
+    const t0 = this.pathTime[lo]!, t1 = this.pathTime[lo + 1]!
+    return this.spot(lo, t1 > t0 ? Math.min(1, (f - t0) / (t1 - t0)) : 0, hop, false)
+  }
+
+  private spot(k: number, along: number, hop: number, standing: boolean): Spot {
+    const x0 = this.px[k]!, y0 = this.py[k]!, dx = this.px[k + 1]! - x0, dy = this.py[k + 1]! - y0
+    return { x: x0 + dx * along, y: y0 + dy * along, angle: Math.atan2(dy, dx), hop, vertex: k, along, standing }
+  }
+
+  /** The line continues from one hop to the next, i.e. the vehicle does not reverse at the stop between them. */
+  private joins(v: Vehicle, hop: number) {
+    if (hop < 0 || hop + 1 >= v.count - 1) return false
+    const p = this.patternPath[v.first + hop]!, q = this.patternPath[v.first + hop + 1]!
+    if (p < 0 || q < 0) return false
+    const e = this.pathStart[p + 1]! - 1, s = this.pathStart[q]!, { px, py } = this
+    if (Math.hypot(px[e]! - px[s]!, py[e]! - py[s]!) * metresAt(py[s]!) > 25) return false
+    return (px[e]! - px[e - 1]!) * (px[s + 1]! - px[s]!) + (py[e]! - py[e - 1]!) * (py[s + 1]! - py[s]!) > 0
+  }
+
+  /** Centre and heading of every car, following the track. Trains that start, end or reverse stand on their own track. */
+  body(v: Vehicle, at: Spot): { x: number; y: number; angle: number }[] {
+    const scale = metresAt(at.y), { px, py } = this, half = v.length / 2
+    const walk = (dir: 1 | -1, need: number) => {
+      const pts: [number, number, number][] = [[at.x, at.y, 0]]
+      let hop = at.hop, k = dir > 0 ? at.vertex + 1 : at.vertex, d = 0
+      for (;;) {
+        const path = this.patternPath[v.first + hop]!, a = this.pathStart[path]!, b = this.pathStart[path + 1]! - 1
+        for (; dir > 0 ? k <= b : k >= a; k += dir) {
+          const p = pts[pts.length - 1]!, l = Math.hypot(px[k]! - p[0], py[k]! - p[1]) * scale
+          if (l < 0.01) continue
+          d += l; pts.push([px[k]!, py[k]!, d])
+          if (d >= need) return pts
+        }
+        if (!this.joins(v, dir > 0 ? hop : hop - 1)) return pts
+        hop += dir
+        const next = this.patternPath[v.first + hop]!
+        k = dir > 0 ? this.pathStart[next]! : this.pathStart[next + 1]! - 1
+      }
+    }
+    const ahead = walk(1, v.length + 5), behind = walk(-1, v.length + 5)
+    const free = ahead[ahead.length - 1]![2], back = behind[behind.length - 1]![2]
+    let front = half
+    if (free < half) front = free
+    if (back < v.length - front) front = Math.min(v.length - back, Math.max(free, half))
+    const point = (s: number): [number, number] => {
+      const line = s >= 0 ? ahead : behind, d = Math.abs(s)
+      let i = 1
+      while (i < line.length - 1 && line[i]![2] < d) i++
+      if (line.length < 2) return [at.x + (Math.cos(at.angle) * s) / scale, at.y + (Math.sin(at.angle) * s) / scale]
+      const p = line[i - 1]!, q = line[i]!, f = (d - p[2]) / (q[2] - p[2] || 1)
+      return [p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f]
+    }
+    const f = this.meta.formations[this.tripFormation[v.trip]!], n = Math.max(1, f ? f.cars.replace(/'/g, '').length : Math.round(v.length / CAR[v.group]!)), step = v.length / n
+    const cars = []
+    for (let i = 0; i < n; i++) {
+      const mid = front - (i + 0.5) * step, a = point(mid + step * 0.36), b = point(mid - step * 0.36)
+      cars.push({ x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, angle: Math.atan2(a[1] - b[1], a[0] - b[0]) })
+    }
+    return cars
+  }
+
+  /** Metres travelled since the first stop on the mapped hop, used for speed and distance. */
+  private travelled(v: Vehicle, at: Spot) {
+    const s = this.pathStart[this.patternPath[v.first + at.hop]!]!, m = metresAt(at.y)
+    let d = 0
+    for (let k = s; k < at.vertex; k++) d += Math.hypot(this.px[k + 1]! - this.px[k]!, this.py[k + 1]! - this.py[k]!) * m
+    return d + Math.hypot(at.x - this.px[at.vertex]!, at.y - this.py[at.vertex]!) * m
+  }
+
+  info(key: number, day: number, sec: number): VehicleInfo {
+    const trip = keyTrip(key), own = keyDay(key), v = this.active.get(key) ?? this.vehicle(trip, own), t = sec + (day - own) * 86400
+    const l = this.tripLabel[trip]!, m = this.minutes(trip), at = this.locate(v, t)
+    const stops: StopInfo[] = []
+    for (let i = 0; i < v.count; i++) {
+      const stop = this.patternStop[v.first + i]!
+      stops.push({ name: this.station(this.stopStation[stop]!), station: this.stopStation[stop]!, arr: m[2 * i]!, dep: m[2 * i + 1]!, platform: this.platform(stop), passed: t > v.dep[i]! })
+    }
+    let here = 0
+    while (here < v.count - 1 && t >= v.arr[here + 1]!) here++
+    const standing = t <= v.dep[here]! || here === v.count - 1, next = standing ? here : here + 1
+    let speed = 0, toNext = 0
+    if (at && !standing) {
+      const a = Math.max(v.dep[here]! + 0.01, t - 3), b = Math.min(v.arr[here + 1]! - 0.01, t + 3), p = this.locate(v, a), q = this.locate(v, b)
+      if (p && q && b > a) speed = Math.max(0, ((this.travelled(v, q) - this.travelled(v, p)) / (b - a)) * 3.6)
+      toNext = Math.max(0, this.pathLength[this.patternPath[v.first + at.hop]!]! - this.travelled(v, at))
+    }
+    const progress = standing ? here : here + (t - v.dep[here]!) / (v.arr[here + 1]! - v.dep[here]!)
+    return {
+      key, line: this.text(l, 0), cat: this.text(l, 1), group: v.group, mode: v.mode, number: this.tripNumber[trip]!, operator: this.text(l, 3), to: stops[v.count - 1]!.name, from: stops[0]!.name,
+      stops, next, standing, speed, toNext, progress, formation: this.meta.formations[this.tripFormation[trip]!] ?? null, length: v.length, day: own, x: at?.x ?? 0, y: at?.y ?? 0, visible: !!at,
+    }
+  }
+
+  /** The whole route as lines, split where part of it lies outside the map. */
+  route(key: number) {
+    const trip = keyTrip(key), p = this.tripPattern[trip]!, lines: [number, number][][] = []
+    let line: [number, number][] = []
+    for (let i = this.patternStart[p]!; i < this.patternStart[p + 1]! - 1; i++) {
+      const path = this.patternPath[i]!
+      if (path < 0) { if (line.length) lines.push(line); line = []; continue }
+      for (let k = this.pathStart[path]!; k < this.pathStart[path + 1]!; k++) line.push([xToLon(this.px[k]!), yToLat(this.py[k]!)])
+    }
+    if (line.length) lines.push(line)
+    return lines
+  }
+
+  private calls() {
+    if (this.stationCalls) return this.stationCalls
+    const n = this.stationName.length, start = new Int32Array(n + 1), size = this.patternStop.length, pattern = new Int32Array(size), index = new Int32Array(size)
+    for (const s of this.patternStop) start[this.stopStation[s]! + 1]!++
+    for (let i = 0; i < n; i++) start[i + 1]! += start[i]!
+    const at = start.slice()
+    for (let p = 0; p < this.patternMode.length; p++) for (let i = this.patternStart[p]!; i < this.patternStart[p + 1]!; i++) {
+      const c = at[this.stopStation[this.patternStop[i]!]!]!++
+      pattern[c] = p; index[c] = i - this.patternStart[p]!
+    }
+    return (this.stationCalls = { start, pattern, index })
+  }
+
+  /** Departures or arrivals at a station from a moment on, in timetable order. */
+  board(station: number, day: number, sec: number, arrivals: boolean, limit: number, accept: (mode: number) => boolean): BoardRow[] {
+    const calls = this.calls(), from = Math.floor(sec / 60), found: { time: number; trip: number; index: number; day: number }[] = []
+    for (let c = calls.start[station]!; c < calls.start[station + 1]!; c++) {
+      const p = calls.pattern[c]!, i = calls.index[c]!, last = this.patternStart[p + 1]! - this.patternStart[p]! - 1
+      if (!accept(this.patternMode[p]!) || (arrivals ? i === 0 : i === last)) continue
+      for (let trip = this.patternTrip[p]!; trip < this.patternTrip[p + 1]!; trip++) {
+        const k = this.timeStart[this.tripTime[trip]!]!
+        let t = this.tripT0[trip]!
+        for (let j = 0, stop = 2 * i + (arrivals ? 0 : 1); j <= stop; j++) t += this.timeValue[k + j]!
+        for (const off of [1, 0, -1]) {
+          const time = t - off * 1440
+          if (time < from || time > from + 720 || !this.runs(trip, day - off)) continue
+          const flag = this.meta.flags[this.tripFlag[trip]!]!
+          if (flag && (flag[i] === '3' || flag[i] === (arrivals ? '2' : '1'))) continue
+          found.push({ time, trip, index: i, day: day - off })
+        }
+      }
+    }
+    found.sort((a, b) => a.time - b.time || a.trip - b.trip)
+    return found.slice(0, limit).map(({ time, trip, index, day: own }) => {
+      const p = this.tripPattern[trip]!, s = this.patternStart[p]!, last = this.patternStart[p + 1]! - s - 1, l = this.tripLabel[trip]!
+      const name = (i: number) => this.station(this.stopStation[this.patternStop[s + i]!]!), rank = (i: number) => this.stationVisits[this.stopStation[this.patternStop[s + i]!]!]!
+      const between: number[] = []
+      for (let i = arrivals ? 1 : index + 1; i < (arrivals ? index : last); i++) between.push(i)
+      const via = between.sort((a, b) => rank(b) - rank(a)).slice(0, 3).sort((a, b) => a - b).map(name)
+      const stop = this.patternStop[s + index]!
+      return { key: makeKey(this.pack, trip, own), time, line: this.text(l, 0), cat: this.text(l, 1), group: this.labelGroup[l]!, mode: this.patternMode[p]!, place: arrivals ? name(0) : name(last), via, platform: this.platform(stop), number: this.tripNumber[trip]!, stop: this.station(station), day: own }
+    })
+  }
+
+  search(query: string, limit: number): Hit[] {
+    this.names ??= Array.from({ length: this.stationName.length }, (_, i) => fold(this.station(i)))
+    const q = fold(query), hits: { i: number; score: number }[] = []
+    if (!q) return []
+    for (let i = 0; i < this.names.length; i++) {
+      const n = this.names[i]!, at = n === q ? 0 : n.startsWith(q) ? 1 : n.includes(' ' + q) ? 2 : n.includes(q) ? 3 : -1
+      if (at >= 0) hits.push({ i, score: at * 1e7 - this.stationVisits[i]! * (at < 2 ? 1 : 0.5) })
+    }
+    return hits.sort((a, b) => a.score - b.score).slice(0, limit).map(({ i }) => this.hit(i))
+  }
+
+  hit(i: number): Hit { return { pack: this.pack, station: i, name: this.station(i), x: this.stationX[i]!, y: this.stationY[i]!, visits: this.stationVisits[i]! } }
+
+  near(x: number, y: number, metres: number) {
+    const r = metres / metresAt(y), out: number[] = []
+    for (let i = 0; i < this.stationX.length; i++) if (Math.hypot(this.stationX[i]! - x, this.stationY[i]! - y) < r) out.push(i)
+    return out
+  }
+
+  /** Vehicles under way for every five minutes of a day, for the timeline. */
+  curve(day: number, accept: (group: number) => boolean) {
+    const out = new Int32Array(288)
+    for (const back of [1, 0]) {
+      if (day - back < 0) continue
+      const d = this.day(day - back)
+      for (let i = 0; i < d.trip.length; i++) {
+        if (!accept(this.labelGroup[this.tripLabel[d.trip[i]!]!]!)) continue
+        const a = Math.max(0, Math.ceil((d.start[i]! - back * 1440) / 5)), b = Math.min(287, Math.floor((d.end[i]! - back * 1440) / 5))
+        for (let k = a; k <= b; k++) out[k]!++
+      }
+    }
+    return out
+  }
+}

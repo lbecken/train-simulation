@@ -1,0 +1,143 @@
+// Checks the engine against the real packed timetable (public/data).
+import { readFileSync } from 'node:fs'
+import { gunzipSync } from 'node:zlib'
+import { beforeAll, describe, expect, test } from 'vitest'
+import { Fleet, Group, keyTrip, metresAt, Mode } from '../src/sim'
+
+const load = (name: string, pack: number) => {
+  const raw = gunzipSync(readFileSync(new URL(`../public/data/${name}.sns`, import.meta.url)))
+  return new Fleet(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer, pack)
+}
+const HOUR = 3600
+let main: Fleet, bus: Fleet, tuesday: number
+
+beforeAll(() => {
+  main = load('main', 0)
+  bus = load('bus', 1)
+  // the second Tuesday in January is an ordinary working day in every timetable year
+  const start = new Date(main.meta.start + 'T00:00:00Z'), year = start.getUTCFullYear() + 1
+  const jan = new Date(Date.UTC(year, 0, 8))
+  while (jan.getUTCDay() !== 2) jan.setUTCDate(jan.getUTCDate() + 1)
+  tuesday = Math.round((jan.getTime() - start.getTime()) / 864e5)
+}, 60000)
+
+describe('national picture', () => {
+  test('a working morning has the expected number of vehicles', () => {
+    main.update(tuesday, 8 * HOUR)
+    bus.update(tuesday, 8 * HOUR)
+    const trains = [...main.active.values()].filter((v) => v.mode === Mode.Train).length
+    expect(trains).toBeGreaterThan(500)
+    expect(trains).toBeLessThan(1100)
+    expect(bus.active.size).toBeGreaterThan(2500)
+  })
+
+  test('nearly every running train has a position on the map', () => {
+    main.update(tuesday, 8 * HOUR)
+    const trains = [...main.active.values()].filter((v) => v.mode === Mode.Train)
+    const placed = trains.filter((v) => main.locate(v, 8 * HOUR)).length
+    expect(placed / trains.length).toBeGreaterThan(0.93)
+  })
+
+  test('services after midnight still belong to the day before', () => {
+    main.update(tuesday + 1, 600)
+    expect([...main.active.values()].some((v) => v.mode === Mode.Train)).toBe(true)
+  })
+})
+
+describe('movement', () => {
+  for (const [name, get, limit] of [['trains', () => main, 255], ['buses', () => bus, 130]] as const) {
+    test(`${name} never jump and stay within a plausible speed`, () => {
+      const fleet = get(), t0 = 8 * HOUR
+      fleet.update(tuesday, t0)
+      let checked = 0, fast = 0
+      const worst: [number, string][] = []
+      for (const v of fleet.active.values()) {
+        let last = fleet.locate(v, t0)
+        for (let t = t0 + 5; t <= t0 + 300; t += 5) {
+          const at = fleet.locate(v, t)
+          if (at && last) {
+            const kmh = (Math.hypot(at.x - last.x, at.y - last.y) * metresAt(at.y) * 3.6) / 5
+            checked++
+            if (kmh > limit) { fast++; worst.push([Math.round(kmh), fleet.info(v.key, tuesday, t).line + ' ' + fleet.info(v.key, tuesday, t).stops.map((s) => s.name).slice(0, 2).join('–')]) }
+          }
+          last = at
+        }
+      }
+      worst.sort((a, b) => b[0] - a[0])
+      if (fast) console.log(name, 'too fast', fast, 'of', checked, worst.slice(0, 4))
+      expect(fast / checked).toBeLessThan(0.002)
+    })
+  }
+
+  test('times always move forward', () => {
+    for (const fleet of [main, bus]) {
+      fleet.update(tuesday, 17 * HOUR)
+      for (const v of fleet.active.values()) for (let i = 1; i < v.count; i++) {
+        expect(v.arr[i]!).toBeGreaterThan(v.dep[i - 1]!)
+        expect(v.dep[i]!).toBeGreaterThanOrEqual(v.arr[i]!)
+      }
+    }
+  })
+
+  test('the cars of a train form one connected line of the right length', () => {
+    main.update(tuesday, 8 * HOUR)
+    let bad = 0, all = 0
+    for (const v of main.active.values()) {
+      if (v.mode !== Mode.Train) continue
+      const at = main.locate(v, 8 * HOUR)
+      if (!at) continue
+      const cars = main.body(v, at), step = v.length / cars.length
+      for (let i = 1; i < cars.length; i++) {
+        const d = Math.hypot(cars[i]!.x - cars[i - 1]!.x, cars[i]!.y - cars[i - 1]!.y) * metresAt(at.y)
+        all++
+        if (d < step * 0.8 || d > step * 1.05) bad++
+      }
+    }
+    expect(bad / all).toBeLessThan(0.01)
+  })
+})
+
+describe('boards', () => {
+  test('Bern shows ordered departures with platforms and no train ending there', () => {
+    const bern = main.search('Bern', 1)[0]!
+    expect(bern.name).toBe('Bern')
+    const rows = main.board(bern.station, tuesday, 10 * HOUR + 1700, false, 20, (m) => m === Mode.Train)
+    expect(rows).toHaveLength(20)
+    expect(rows.every((r, i) => !i || r.time >= rows[i - 1]!.time)).toBe(true)
+    expect(rows.every((r) => r.platform && r.place !== 'Bern')).toBe(true)
+    expect(rows[0]!.time).toBeLessThan(10 * 60 + 45)
+  })
+
+  test('a train on the board leaves the station at the printed time', () => {
+    const bern = main.search('Bern', 1)[0]!
+    for (const row of main.board(bern.station, tuesday, 9 * HOUR, false, 40, (m) => m === Mode.Train)) {
+      const v = main.vehicle(keyTrip(row.key), row.day), info = main.info(row.key, tuesday, row.time * 60)
+      const i = info.stops.findIndex((s) => s.station === bern.station && s.dep === row.time)
+      expect(v.dep[i]! - row.time * 60).toBeGreaterThanOrEqual(0)
+      expect(v.dep[i]! - row.time * 60).toBeLessThanOrEqual(150)
+    }
+  })
+
+  test('long-distance trains carry a published formation', () => {
+    const rows = main.board(main.search('Zürich HB', 1)[0]!.station, tuesday, 9 * HOUR, false, 200, (m) => m === Mode.Train).filter((r) => r.cat === 'IC')
+    const known = rows.filter((r) => main.info(r.key, tuesday, r.time * 60).formation)
+    expect(rows.length).toBeGreaterThan(5)
+    expect(known.length / rows.length).toBeGreaterThan(0.85)
+    expect(rows[0]!.group).toBe(Group.Long)
+  })
+})
+
+test('search ignores accents and prefers busy stations', () => {
+  expect(main.search('zurich', 1)[0]!.name).toBe('Zürich HB')
+  expect(main.search('geneve', 1)[0]!.name).toContain('Genève')
+})
+
+test('a frame for the whole country is fast', () => {
+  main.update(tuesday, 17 * HOUR + 1200)
+  bus.update(tuesday, 17 * HOUR + 1200)
+  const start = performance.now()
+  for (let k = 0; k < 10; k++) for (const f of [main, bus]) for (const v of f.active.values()) f.locate(v, 17 * HOUR + 1200 + k)
+  const each = (performance.now() - start) / 10
+  console.log('positions of', main.active.size + bus.active.size, 'vehicles in', each.toFixed(2), 'ms')
+  expect(each).toBeLessThan(40)
+})
