@@ -23,6 +23,9 @@ from timetable import connect
 PACKS = {"main": (0, 1, 3, 4, 5), "bus": (2,)}
 
 
+FAST = ('IC', 'EC', 'ICE', 'TGV', 'RJX', 'RJ', 'NJ', 'EN', 'IR', 'PE')
+RANK = [1, 0.05, 1, 0.1, 0.05, 0.005]  # by mode: train, tram, bus, boat, funicular, cable car
+
 def write(path, meta, arrays):
     header, blobs, offset = {"meta": meta, "arrays": {}}, [], 0
     for name, (values, enc) in arrays.items():
@@ -138,15 +141,16 @@ def pack(work, out, formation_csv, codes_csv, pack_name):
         p_start.append(p_start[-1] + len(pts))
     p_xy, p_frac = np.concatenate(p_xy), np.concatenate(p_frac)
 
-    # how busy each station is, so the map can label the important ones first
+    # how important each station is, so the map can label the important ones first: calls per day,
+    # with fast trains counting more and local transport less (some cable cars run every few seconds)
     weight = {s: int(b.sum()) for s, b in bits.items()}
     visits = np.zeros(len(groups))
     per_pattern = np.zeros(len(keep))
-    for pid, service, n in con.sql(f"select p.id, r.service_id, count(*) from run r join pattern p on p.mode = r.mode and p.stops = r.stops where r.mode in {tuple(modes) + (99,)} group by all").fetchall():
-        per_pattern[new_pattern[pid]] += n * weight.get(service, 0)
+    for pid, service, n in con.sql(f"select p.id, r.service_id, sum(case when r.cat in {FAST} then 5 else 1 end) from run r join pattern p on p.mode = r.mode and p.stops = r.stops where r.mode in {tuple(modes) + (99,)} group by all").fetchall():
+        per_pattern[new_pattern[pid]] += float(n) * weight.get(service, 0)
     station_of = np.array([station_no[stops[s][5] or stops[s][1]] for s in used])
     for i in range(len(keep)):
-        np.add.at(visits, station_of[pat_stop[pat_start[i]:pat_start[i + 1]]], per_pattern[i] / days)
+        np.add.at(visits, station_of[pat_stop[pat_start[i]:pat_start[i + 1]]], per_pattern[i] / days * RANK[keep[i][1]])
 
     # services
     runs = con.sql(f"""select r.service_id, r.number, r.headsign, r.line, r.cat, r.operator, r.t0, r.times, r.flags, p.id
@@ -184,7 +188,7 @@ def pack(work, out, formation_csv, codes_csv, pack_name):
     i32, u16, u8 = (lambda a: np.asarray(a, np.int32)), (lambda a: np.asarray(a, np.uint16)), (lambda a: np.asarray(a, np.uint8))
     arrays = {
         "stationName": (i32(st_name), "shuffle"), "stationLat": (i32(st_lat), "delta shuffle"), "stationLon": (i32(st_lon), "delta shuffle"),
-        "stationUic": (i32(st_uic), "delta shuffle"), "stationVisits": (i32(np.round(visits)), "shuffle"),
+        "stationUic": (i32(st_uic), "delta shuffle"), "stationVisits": (i32(np.ceil(visits)), "shuffle"),
         "stopStation": (i32([station_no[stops[s][5] or stops[s][1]] for s in used]), "delta shuffle"),
         "stopPlatform": (i32([text[stops[s][4]] if stops[s][4] in text else 0 for s in used]), "shuffle"),
         "patternMode": (u8([p[1] for p in keep]), ""), "patternStart": (i32(pat_start), "delta shuffle"),

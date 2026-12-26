@@ -1,0 +1,27 @@
+import { signal } from '@preact/signals'
+import type { Clock } from './clock'
+import type { BoardRow, Hit, VehicleInfo } from './sim'
+
+export type Theme = 'auto' | 'light' | 'dark'
+export type Tab = 'departures' | 'arrivals' | 'local'
+export const LAYERS = [{ id: 'trains', groups: [0, 1, 2, 3, 4] }, { id: 'buses', groups: [6] }, { id: 'trams', groups: [5] }, { id: 'boats', groups: [7] }, { id: 'cables', groups: [8] }] as const
+export type LayerId = (typeof LAYERS)[number]['id']
+
+export const ready = signal(false)
+export const failed = signal(false)
+export const progress = signal(0)
+export const second = signal(0)
+export const clockState = signal(0)
+export const shown = signal<Record<LayerId, boolean>>({ trains: true, buses: true, trams: true, boats: true, cables: true })
+export const tally = signal<number[]>([])
+export const busState = signal<'none' | 'loading' | 'ready'>('none')
+export const station = signal<Hit | null>(null)
+export const tab = signal<Tab>('departures')
+export const board = signal<BoardRow[] | null>(null)
+export const vehicle = signal<VehicleInfo | null>(null)
+export const follow = signal(false)
+export const curve = signal<Int32Array | null>(null)
+export const theme = signal<Theme>((typeof localStorage === 'undefined' ? null : (localStorage.getItem('theme') as Theme)) ?? 'auto')
+export const dark = signal(false)
+export const busiest = signal<Hit[]>([])
+export const run: { clock: Clock } = { clock: undefined as unknown as Clock }

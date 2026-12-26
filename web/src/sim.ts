@@ -40,7 +40,7 @@ export interface VehicleInfo {
   stops: StopInfo[]; next: number; standing: boolean; speed: number; toNext: number; progress: number; formation: Formation | null; length: number; day: number
   x: number; y: number; visible: boolean
 }
-export interface Hit { pack: number; station: number; name: string; x: number; y: number; visits: number }
+export interface Hit { pack: number; station: number; uic: number; name: string; x: number; y: number; visits: number }
 export interface Spot { x: number; y: number; angle: number; hop: number; vertex: number; along: number; standing: boolean }
 
 export interface Vehicle {
@@ -292,6 +292,7 @@ export class Fleet {
       if (p && q && b > a) speed = Math.max(0, ((this.travelled(v, q) - this.travelled(v, p)) / (b - a)) * 3.6)
       toNext = Math.max(0, this.pathLength[this.patternPath[v.first + at.hop]!]! - this.travelled(v, at))
     }
+    if (standing && here < v.count - 1) { const p = this.patternPath[v.first + here]!; toNext = p < 0 ? 0 : this.pathLength[p]! }
     const progress = standing ? here : here + (t - v.dep[here]!) / (v.arr[here + 1]! - v.dep[here]!)
     return {
       key, line: this.text(l, 0), cat: this.text(l, 1), group: v.group, mode: v.mode, number: this.tripNumber[trip]!, operator: this.text(l, 3), to: stops[v.count - 1]!.name, from: stops[0]!.name,
@@ -367,7 +368,7 @@ export class Fleet {
     return hits.sort((a, b) => a.score - b.score).slice(0, limit).map(({ i }) => this.hit(i))
   }
 
-  hit(i: number): Hit { return { pack: this.pack, station: i, name: this.station(i), x: this.stationX[i]!, y: this.stationY[i]!, visits: this.stationVisits[i]! } }
+  hit(i: number): Hit { return { pack: this.pack, station: i, uic: this.stationUic[i]!, name: this.station(i), x: this.stationX[i]!, y: this.stationY[i]!, visits: this.stationVisits[i]! } }
 
   near(x: number, y: number, metres: number) {
     const r = metres / metresAt(y), out: number[] = []

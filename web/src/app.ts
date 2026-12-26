@@ -1,0 +1,106 @@
+// Starts everything and keeps the panels in step with the simulated time.
+import { effect } from '@preact/signals'
+import { Clock, DAY, dayOf, sunHeight } from './clock'
+import { ask, onProgress } from './engine'
+import { actions, addHalts, clockMoved, goTo, startMap } from './map'
+import type { Hit } from './sim'
+import * as s from './store'
+
+const BASE = import.meta.env.BASE_URL
+let stations: Hit[] = []
+
+export async function start(container: HTMLElement) {
+  onProgress.call = (pack, share) => { if (pack === 0) s.progress.value = share }
+  try {
+    const main = await ask('load', 0, new URL(BASE, location.href).href)
+    if (!main) return
+    stations = main.stations
+    s.run.clock = new Clock(main.meta.start, main.meta.days)
+    s.busiest.value = [...stations].sort((a, b) => b.visits - a.visits).slice(0, 12)
+    const wish = readLink()
+    second()
+    await startMap(container, new URL(BASE, location.href).href, stations, main.trains)
+    s.ready.value = true
+    if (wish.station) openStation(wish.station)
+    setInterval(second, 250)
+    actions.station = (h) => openStation(h, false)
+    actions.vehicle = (key) => void openVehicle(key, false)
+    connect()
+    void loadBuses()
+  } catch (error) {
+    console.error(error)
+    s.failed.value = true
+  }
+}
+
+/** Links may carry a moment and a station, e.g. ?at=2027-01-12T10:28&station=8507000 */
+function readLink() {
+  const q = new URLSearchParams(location.search), at = q.get('at'), uic = Number(q.get('station')), clock = s.run.clock
+  if (at) { const t = Date.parse(at + (at.length === 16 ? ':00Z' : 'Z')); if (Number.isFinite(t)) clock.jump((t - clock.origin) / 1000) }
+  return { station: uic ? stations.find((h) => h.uic === uic) : undefined }
+}
+
+export async function loadBuses() {
+  if (s.busState.value !== 'none') return
+  s.busState.value = 'loading'
+  try {
+    const bus = await ask('load', 1, new URL(BASE, location.href).href)
+    if (bus) addHalts(bus.stations, stations)
+    s.busState.value = 'ready'
+  } catch (error) { console.error(error); s.busState.value = 'none' }
+}
+
+let sunAt = NaN
+function second() {
+  const now = s.run.clock.now(), t = Math.floor(now)
+  if (t === s.second.value) return
+  s.second.value = t
+  if (!(Math.abs(t - sunAt) < 60)) { sunAt = t; light() }
+}
+function light() {
+  const chosen = s.theme.value
+  s.dark.value = chosen === 'dark' || (chosen === 'auto' && sunHeight(s.run.clock.origin + s.run.clock.now() * 1000) < -4)
+  document.documentElement.dataset.theme = s.dark.value ? 'dark' : 'light'
+}
+export function setTheme(t: s.Theme) { s.theme.value = t; localStorage.setItem('theme', t); light() }
+
+/** Changes the clock and tells everything that shows a moment. */
+export function setClock(change: (c: Clock) => void) { change(s.run.clock); clockMoved(); second(); s.clockState.value++ }
+
+export function openStation(h: Hit, fly = true) {
+  s.vehicle.value = null; s.follow.value = false
+  if (s.station.value?.pack !== h.pack || s.station.value.station !== h.station) { s.board.value = null; s.tab.value = h.pack ? 'local' : 'departures' }
+  s.station.value = h
+  if (fly) goTo(h, h.visits > 300 ? 12.6 : 13.6)
+}
+export async function openVehicle(key: number, fly = true) {
+  const v = await ask('vehicle', key, s.run.clock.now())
+  s.follow.value = false
+  s.vehicle.value = v
+  if (fly && v.visible) goTo(v, 11)
+}
+export const closeVehicle = () => { s.vehicle.value = null; s.follow.value = false }
+export const closeStation = () => { s.station.value = null; s.board.value = null }
+
+function connect() {
+  // the timetable moves on every minute, vehicles twice a second
+  let asked = 0
+  effect(() => {
+    const h = s.station.value, tab = s.tab.value, minute = Math.floor(s.second.value / 60) * 60
+    s.busState.value
+    if (!h) return
+    const id = ++asked
+    const rows = tab === 'local' ? ask('nearby', h.x, h.y, minute, 40) : ask('board', h.pack, h.station, minute, tab === 'arrivals', 40)
+    void rows.then((r) => { if (id === asked) s.board.value = r })
+  })
+  setInterval(() => {
+    const v = s.vehicle.value
+    if (v) void ask('vehicle', v.key, s.run.clock.now()).then((fresh) => { if (s.vehicle.value?.key === fresh.key) s.vehicle.value = fresh })
+  }, 500)
+  let day = -1
+  effect(() => {
+    const d = dayOf(s.second.value)
+    if (d !== day) { day = d; void ask('curve', d).then((c) => { if (d === day) s.curve.value = c }) }
+  })
+}
+export const secondsOfDay = () => s.second.value - dayOf(s.second.value) * DAY

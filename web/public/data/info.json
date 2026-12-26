@@ -12,7 +12,7 @@
    "vertices": 1875437,
    "repaired": 6,
    "exactSeconds": 13317,
-   "bytes": 4948477
+   "bytes": 4947059
   },
   "bus": {
    "services": 971100,
@@ -23,7 +23,7 @@
    "vertices": 1581367,
    "repaired": 2,
    "exactSeconds": 0,
-   "bytes": 9699547
+   "bytes": 9699563
   }
  },
  "network": {
