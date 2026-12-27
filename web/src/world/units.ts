@@ -1,7 +1,7 @@
-// The detailed trains near the camera: one mesh per kind of car and level of detail, drawn many times.
+// The detailed vehicles near the camera: one mesh per kind of car and level of detail, drawn many times.
 import * as THREE from 'three'
 import { build } from './build'
-import { DESIGNS } from './stock'
+import { DESIGNS } from './town'
 
 /** Lamps at an end of a car. */
 export const enum Lit { Off, White, Red }

@@ -186,8 +186,10 @@ export class World {
         this.tracks.set(key, 'loading')
         ask('tracks', key).then((tile) => { if (this.running) this.lay(tile) }, () => { this.state.failed++; setTimeout(() => this.tracks.delete(key), 8000) })
       }
-      // elevation tiles and the second half of the timetable arrive late, so the ropes are hung anew now and then
+      // elevation tiles and the second half of the timetable arrive late, so the ropes are hung anew now and then,
+      // and with the clock stopped the vehicles are placed anew
       if (this.round++ % 8 === 0) {
+        if (s.run.clock.paused) this.stream.stale = true
         const line = await ask('ropes', { origin: { lon: frame.lon, lat: frame.lat }, centre: { lon: here.lon, lat: here.lat }, reach: Math.min(9000, reach * 1.5) })
         if (frame === this.frame && this.running) { this.ropes.geometry.dispose(); this.ropes.geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(line, 3)); this.ropes.visible = line.length > 0 && s.shown.value.cables }
       }

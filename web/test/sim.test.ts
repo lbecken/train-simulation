@@ -184,6 +184,18 @@ describe('trains at platforms', () => {
     expect(centred / standing).toBeGreaterThan(0.9)
   })
 
+  test('trams with the same minute at the same stop queue, and all still leave within their minute', () => {
+    const d = main.day(tuesday)
+    expect(d.second.size).toBeGreaterThan(500)
+    let stops = 0, inside = 0
+    for (const trip of [...d.second].slice(0, 600)) {
+      const v = main.vehicle(trip, tuesday), m = main.minutes(trip)
+      expect(v.dep[0]).toBe(m[1]! * 60 + 30)
+      for (let i = 0; i < v.count; i++) { stops++; if (v.dep[i]! >= m[2 * i + 1]! * 60 && v.dep[i]! < m[2 * i + 1]! * 60 + 60) inside++ }
+    }
+    expect(inside / stops).toBeGreaterThan(0.99)
+  })
+
   test('a train that turns around is one vehicle, not two', () => {
     const d = main.day(tuesday), at = new Map([...d.trip].map((trip, i) => [trip, i]))
     expect(d.next.size).toBeGreaterThan(5000)

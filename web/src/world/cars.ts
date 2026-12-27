@@ -2,10 +2,10 @@
 // colours are painted by the shader from the position on the body, so they stay sharp at any distance.
 import * as THREE from 'three'
 import { mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { DESIGNED, LIVERIES } from './livery'
+import { COATS } from './livery'
 import type { Daylight } from './look'
 import { Shape, STRIDE3, type SceneFrame } from './scene'
-import { DESIGNS, pivots } from './stock'
+import { DESIGNS, pivots } from './town'
 import { Lit, Units } from './units'
 
 type Outline = [number, number][]
@@ -151,7 +151,7 @@ const PAINT = /* glsl */ `
 
 /** Beyond this many metres a car is smaller than a point, and dots stand for the vehicles. */
 const SIGHT = 5000
-/** Up to here trains show every detail, and up to there their real shape with fewer. */
+/** Up to here vehicles show every detail, and up to there their real shape with fewer. Boats have open water around them. */
 const FINE = 190, REAL = 1500
 
 export class Cars {
@@ -165,7 +165,7 @@ export class Cars {
   constructor(light: Daylight, private reach = 1) {
     this.units = new Units(light.night)
     this.group.add(this.units.group)
-    const coats = new THREE.DataTexture(new Float32Array(LIVERIES.flatMap((l) => [l.body, l.accent, l.band, l.roof].flatMap((c) => [...new THREE.Color(c).toArray(), 1]))), 4, LIVERIES.length, THREE.RGBAFormat, THREE.FloatType)
+    const coats = new THREE.DataTexture(new Float32Array(COATS.flatMap((l) => [l.body, l.accent, l.band, l.roof].flatMap((c) => [...new THREE.Color(c).toArray(), 1]))), 4, COATS.length, THREE.RGBAFormat, THREE.FloatType)
     coats.needsUpdate = true
     this.paint = new THREE.MeshStandardMaterial({ roughness: 0.42, metalness: 0.08, envMapIntensity: 0.9 })
     this.paint.onBeforeCompile = (s) => {
@@ -212,37 +212,39 @@ export class Cars {
   /** Sets every car to its place at a moment between the two of the frame. */
   fill(f: SceneFrame, share: number, eye: THREE.Vector3, ghostColour: (group: number) => string) {
     const d = f.data, need = new Map<number, number>()
-    const cabs = (o: number) => { const c = d[o + 18]!, back = d[o + 19] === 1; if (c < 0) return d[o + 15]!; const { nose, tail } = DESIGNS[c]!.plan; return (back ? tail : nose) ? ((back ? nose : tail) ? 3 : 1) : (back ? nose : tail) ? 2 : 0 }
+    const cabs = (o: number) => { const { nose, tail } = DESIGNS[d[o + 18]!]!.plan, back = d[o + 19] === 1; return (back ? tail : nose) ? ((back ? nose : tail) ? 3 : 1) : (back ? nose : tail) ? 2 : 0 }
     for (let i = 0; i < f.count; i++) { const id = modelOf(d[i * STRIDE3 + 13]!, cabs(i * STRIDE3)); need.set(id, (need.get(id) ?? 0) + 1) }
     for (const [id, n] of need) this.model(id, n)
     this.tally.clear(); this.units.begin()
     let under = 0
     const { m, p, x, y, z } = this, up = new THREE.Vector3(0, 0, 1), colour = new THREE.Color()
     for (let i = 0; i < f.count; i++) {
-      const o = i * STRIDE3, at = (k: number) => d[o + k]! + (d[o + k + 6]! - d[o + k]!) * share, shape = d[o + 13]!, ends = cabs(o), length = d[o + 12]!, design = d[o + 18]!, back = d[o + 19] === 1, coat = design < 0 ? d[o + 14]! : DESIGNED[design]!
+      const o = i * STRIDE3, at = (k: number) => d[o + k]! + (d[o + k + 6]! - d[o + k]!) * share, shape = d[o + 13]!, ends = cabs(o), length = d[o + 12]!, design = d[o + 18]!, back = d[o + 19] === 1, coat = d[o + 14]!, plan = DESIGNS[design]!.plan
       p.set((at(0) + at(3)) / 2, (at(1) + at(4)) / 2, (at(2) + at(5)) / 2)
       const away = p.distanceTo(eye)
       if (away > SIGHT) continue
       x.set(at(0) - at(3), at(1) - at(4), at(2) - at(5))
       if (x.lengthSq() < 1e-6) x.set(1, 0, 0)
       x.normalize()
-      if (shape === Shape.Cabin || shape === Shape.Slope) { x.z = 0; x.normalize() }
-      if (design >= 0) {
+      const incline = shape === Shape.Slope && !plan.rigid
+      if (shape === Shape.Cabin || shape === Shape.Boat) { x.z = 0; x.normalize() }
+      {
         // the middle of the car lies where its measurements say, not half way between its bogies
-        const plan = DESIGNS[design]!.plan, [a, b] = pivots({ design, turned: back })
+        const [a, b] = pivots({ design, turned: back })
         p.addScaledVector(x, -(a + b) / 2)
-        if (!d[o + 16] && away < REAL * this.reach) {
+        if (!d[o + 16] && away < (shape === Shape.Boat ? 2.5 : 1) * REAL * this.reach) {
           const ahead = d[o + 15]! & 1 ? Lit.White : Lit.Off, behind = d[o + 15]! & 2 ? Lit.Red : Lit.Off
           this.axis.copy(x); if (back) this.axis.negate()
-          y.crossVectors(up, this.axis).normalize(); z.crossVectors(this.axis, y); m.makeBasis(this.axis, y, z); m.setPosition(p)
+          y.crossVectors(up, this.axis).normalize(); z.crossVectors(this.axis, y); if (incline) z.copy(up); m.makeBasis(this.axis, y, z); m.setPosition(p)
           if (this.units.add(design, away < FINE * this.reach + plan.length / 2, m, back ? behind + 3 * ahead : ahead + 3 * behind, (f.keys[i]! % 97) / 97)) continue
         }
       }
       // a car with its cab at the rear is the same model turned around
       const turned = ends === 2 && shape !== Shape.Loco && shape !== Shape.Bus && shape !== Shape.Slope && shape !== Shape.Boat && shape !== Shape.Cabin
       if (turned) x.negate()
+      if (shape === Shape.Slope) { x.z = 0; x.normalize() }
       y.crossVectors(up, x).normalize(); z.crossVectors(x, y)
-      const s = length / nominal(shape), wide = design >= 0 && DESIGNS[design]!.plan.gauge && shape !== Shape.Double ? 0.93 : 1
+      const s = length / nominal(shape), wide = plan.gauge && shape < Shape.Tram && shape !== Shape.Double ? 0.93 : 1
       m.makeBasis(x, y, z); m.scale(this.tmp.set(s, wide, wide)); m.setPosition(p)
       if (d[o + 16]) {
         if (under < this.hidden.instanceMatrix.count) { m.scale(this.tmp.set(nominal(shape), 1, 1)); this.hidden.setMatrixAt(under, m); this.hidden.setColorAt(under++, colour.set(ghostColour(d[o + 17]!))) }

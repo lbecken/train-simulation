@@ -58,7 +58,7 @@ export interface Vehicle {
 }
 
 /** All services of one timetable day. `from` and `until` say when each vehicle is on the map, in seconds. */
-interface Day { trip: Int32Array; start: Int32Array; end: Int32Array; from: Float64Array; until: Float64Array; next: Map<number, number>; prev: Map<number, number> }
+interface Day { trip: Int32Array; start: Int32Array; end: Int32Array; from: Float64Array; until: Float64Array; next: Map<number, number>; prev: Map<number, number>; second: Set<number> }
 
 const TRIPS = 2 ** 21
 export const makeKey = (pack: number, trip: number, day: number) => pack + 2 * (trip + TRIPS * (day + 1))
@@ -125,11 +125,28 @@ export class Fleet {
     const trip = Int32Array.from(trips), start = trip.map((t) => this.tripT0[t]!), end = trip.map((t) => this.tripT0[t]! + this.timeEnd[this.tripTime[t]!]!)
     const from = new Float64Array(trip.length), until = new Float64Array(trip.length)
     for (let i = 0; i < trip.length; i++) { const wait = LAYOVER[this.patternMode[this.tripPattern[trip[i]!]!]!]!; from[i] = start[i]! * 60 - wait; until[i] = end[i]! * 60 + wait }
-    const made: Day = { trip, start, end, from, until, next: new Map(), prev: new Map() }
+    const made: Day = { trip, start, end, from, until, next: new Map(), prev: new Map(), second: new Set() }
+    this.queue(made)
     this.turnarounds(made)
     if (this.days.size > 3) this.days.delete(this.days.keys().next().value!)
     this.days.set(day, made)
     return made
+  }
+
+  /**
+   * Trams of several lines often have the same minute at the same stop, where they queue in reality. Trips are taken in
+   * order of departure, and each one uses the half of its minutes in which it meets fewer of those before it.
+   */
+  private queue(d: Day) {
+    const taken = new Set<number>()
+    const order = Array.from(d.trip.keys()).filter((i) => this.patternMode[this.tripPattern[d.trip[i]!]!] === Mode.Tram).sort((a, b) => d.start[a]! - d.start[b]! || d.trip[a]! - d.trip[b]!)
+    for (const i of order) {
+      const trip = d.trip[i]!, p = this.tripPattern[trip]!, s = this.patternStart[p]!, n = this.patternStart[p + 1]! - s, k = this.timeStart[this.tripTime[trip]!]!, keys: number[] = []
+      for (let j = 0, t = this.tripT0[trip]!; j < n; j++) { t += this.timeValue[k + 2 * j]! + this.timeValue[k + 2 * j + 1]!; keys.push((this.patternStop[s + j]! * 4096 + t) * 2) }
+      const meets = (half: 0 | 1) => keys.reduce((sum, key) => sum + +taken.has(key + half), 0), first = meets(0), half = first && meets(1) < first ? 1 : 0
+      if (half) d.second.add(trip)
+      for (const key of keys) taken.add(key + half)
+    }
   }
 
   /**
@@ -154,8 +171,8 @@ export class Fleet {
       let waiting = -1
       for (const c of list) {
         if (c.what === 1) waiting = c.i
-        else if (c.what === 0 && waiting >= 0 && c.time - d.end[waiting]! <= STAY[this.patternMode[this.tripPattern[d.trip[c.i]!]!]!]! && operator(waiting) === operator(c.i)) {
-          const swap = Math.max(d.end[waiting]! * 60 + (c.time - d.end[waiting]!) * 30, c.time * 60 - LAYOVER[0]!)
+        else if (c.what === 0 && waiting >= 0 && c.time - d.end[waiting]! <= STAY[this.patternMode[this.tripPattern[d.trip[c.i]!]!]!]! && operator(waiting) === operator(c.i) && (c.time > d.end[waiting]! || d.second.has(d.trip[c.i]!) || !d.second.has(d.trip[waiting]!))) {
+          const arrived = d.end[waiting]! * 60 + (d.second.has(d.trip[waiting]!) ? 30 : 0), swap = Math.max(arrived + (c.time * 60 - arrived) / 2, arrived, c.time * 60 - LAYOVER[0]!)
           d.until[waiting] = swap; d.from[c.i] = swap
           d.next.set(d.trip[waiting]!, d.trip[c.i]!); d.prev.set(d.trip[c.i]!, d.trip[waiting]!)
           waiting = -1
@@ -186,11 +203,11 @@ export class Fleet {
     // seconds the ride takes at least: the technical running time on rails, a brisk average elsewhere
     const run = (i: number) => { const p = this.patternPath[first + i]!; return p >= 0 && (mode === Mode.Train || mode === Mode.Tram) ? this.pathBase[p]! : metres(i) / BRISK[mode]! }
     // The timetable prints whole minutes, so a departure lies somewhere within its minute, unless its seconds are known.
-    const dwell = DWELL[mode]!, low = new Float64Array(count), high = new Float64Array(count), least = new Float64Array(count)
+    const half = mode === Mode.Tram && this.day(day).second.has(trip) ? 30 : 0, dwell = DWELL[mode]!, low = new Float64Array(count), high = new Float64Array(count), least = new Float64Array(count)
     for (let i = 0; i < count; i++) {
       const e = exact(i, 1, m[2 * i + 1]! * 60)
-      low[i] = e >= 0 ? e : m[2 * i + 1]! * 60
-      high[i] = e >= 0 ? e : low[i]! + 59
+      low[i] = e >= 0 ? e : m[2 * i + 1]! * 60 + half
+      high[i] = e >= 0 ? e : m[2 * i + 1]! * 60 + 59
       if (i) least[i] = run(i - 1) + dwell * 0.5
     }
     // Each stop is left as early as the ride allows. Where that is later than its minute, the stretch since the last

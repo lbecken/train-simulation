@@ -9,7 +9,9 @@ Every train, tram, bus, boat and cable car in Switzerland, moving on its real ro
 - **3D anywhere in the country:** real terrain, aerial photo and buildings, surveyed tracks with bridges and
   overhead line, every vehicle to scale. Click a train and the camera goes along.
 - **Real trains in 3D:** some 40 types, from the Giruno to the Capricorn, with their own length, doors, windows,
-  bogies and fronts. On the map they stay simple coloured shapes.
+  bogies and fronts.
+- **Trams, buses and boats in 3D** as well: the trams of each city, post buses and trolleybuses, paddle steamers and
+  car ferries, funiculars and cable cars. On the map everything stays a simple coloured shape.
 - **Boards:** departures, arrivals and local transport for every stop, with platforms.
 - **Any vehicle:** route, stops, calculated speed and, for SBB trains, the planned formation.
 - **Time control:** live Swiss time, any day of the timetable, 1×, 10× or 60×.
@@ -19,6 +21,10 @@ The simulation shows the plan, not live positions or delays. Positions between t
 What comes next is in [the plan](docs/PLAN.md).
 
 ![A panorama train of the Rhaetian Railway leaving St. Moritz](docs/images/view-3d-trains.jpg)
+
+![Trams at Bellevue in Zürich](docs/images/view-3d-trams.jpg)
+
+![A paddle steamer on Lake Geneva](docs/images/view-3d-steamer.jpg)
 
 ![Following an InterRegio out of Bern](docs/images/view-3d-bern.jpg)
 

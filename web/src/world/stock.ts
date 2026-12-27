@@ -1,6 +1,7 @@
 // The trains of the 3D view: which cars they are made of, with their measurements in metres. Lengths along a car count
 // from its front, heights from the top of the rail. Shapes and plain colours only: no names, logos or lettering.
 import { Mode } from '../sim'
+import type { Sheet } from './build'
 
 export type Tone = 'body' | 'second' | 'line' | 'sill' | 'band' | 'roof' | 'door' | 'front' | 'mask' | 'skirt' | 'first'
   | 'glass' | 'screen' | 'lamp' | 'display' | 'dark' | 'frame' | 'rubber' | 'metal' | 'steel' | 'grille' | 'seam' | 'gear' | 'insulator'
@@ -8,10 +9,11 @@ export type Tone = 'body' | 'second' | 'line' | 'sill' | 'band' | 'roof' | 'door
 export type Outline = [number, number][]
 export interface Area { from?: number; to?: number; low: number; high: number; tone: Tone; layer?: number }
 /** `lean`: metres its front edge moves back for every metre up. */
-export interface Pane { from: number; to: number; low: number; high: number; tone?: Tone; round?: number; lean?: number }
-export interface Door { at: number; wide: number; low: number; high: number; tone?: Tone; sill?: number }
-/** `other`: it belongs to the neighbouring car, which rests on it as well. `hidden`: only the wheels show. */
-export interface Bogie { at: number; base: number; wheel: number; axles?: number; hidden?: boolean; other?: boolean }
+export interface Pane { from: number; to: number; low: number; high: number; tone?: Tone; round?: number; lean?: number; side?: 1 | -1 }
+/** `side`: only on the left (1) or on the right (-1). */
+export interface Door { at: number; wide: number; low: number; high: number; tone?: Tone; sill?: number; side?: 1 | -1 }
+/** `other`: it belongs to the neighbouring car, which rests on it as well. `hidden`: only the wheels show. `road`: tyres under round arches. */
+export interface Bogie { at: number; base: number; wheel: number; axles?: number; hidden?: boolean; other?: boolean; road?: boolean }
 export interface Mark { low: number; high: number; wide: number; wideTop?: number; tone: Tone; layer?: number; round?: number }
 export interface Lamp { y: number; z: number; wide: number; high: number; tilt?: number }
 /** A cab front: how far its middle line lies behind the foremost point at each height, and how it bends away sideways. */
@@ -24,15 +26,23 @@ export interface CarPlan {
   length: number; outline: Outline; gaps: [number, number]; nose?: Nose; tail?: Nose; bogies: Bogie[]; pivots?: [number, number]
   windows: Pane[]; doors: Door[]; areas?: Area[]; band?: Area[]; first?: Area[]; boxes?: { from: number; to: number; y: number; low: number; high: number; tone?: Tone }[]
   roof: { from: number; to: number; wide: number; high: number; tone?: Tone }[]; roofFrom?: number; pantographs?: number[]; facing?: 1 | -1; gangway?: 'coach'; gauge?: 1
+  /** Height below which the body is open around the wheels. */
+  open?: number
+  /** The two poles of a trolleybus. */
+  poles?: number
+  /** Anything that measurements cannot describe, drawn from the middle of the vehicle; `bare` leaves out the body. */
+  draw?: (s: Sheet, fine: boolean) => void; bare?: boolean
+  /** A funicular whose cabins turn to stay level: the frame follows the slope as a whole. */
+  rigid?: boolean
 }
 export interface Livery { colours: Partial<Record<Tone, string>> & { body: string }; areas: Area[]; /** The stripes run on around the front. */ around?: boolean }
 /** One car as it is built: a plan in its colours. `kind` is the simpler shape that stands for it far away. */
-export interface Design { plan: CarPlan; livery: Livery; kind: 'coach' | 'double' | 'loco' }
+export interface Design { plan: CarPlan; livery: Livery; kind: 'coach' | 'double' | 'loco' | 'tram' | 'bus' | 'boat' | 'cabin' | 'slope' }
 export interface Train { cars: { design: number; turned: boolean }[]; length: number }
 
 // ---------------------------------------------------------------- colours
 
-const colours = (body: string, more: Partial<Record<Tone, string>> = {}, areas: Area[] = [], around = false): Livery => {
+export const colours = (body: string, more: Partial<Record<Tone, string>> = {}, areas: Area[] = [], around = false): Livery => {
   const roof = more.roof ?? '#53585d', part = (i: number) => Math.min(255, Math.round(parseInt(roof.slice(i, i + 2), 16) * 1.12 + 8)).toString(16).padStart(2, '0')
   return { colours: { body, band: '#23272b', roof, door: body, front: body, mask: '#0f1113', skirt: body, gear: `#${part(1)}${part(3)}${part(5)}`, ...more }, areas, around }
 }
@@ -83,17 +93,17 @@ const PLAIN = colours('#e6e8e9', { door: '#5b7285', front: '#5b7285', roof: '#6b
 // ---------------------------------------------------------------- building blocks
 
 /** Windows of one height from a flat list: from, to, from, to… */
-const row = (low: number, high: number, at: number[], more: Partial<Pane> = {}): Pane[] => Array.from({ length: at.length / 2 }, (_, i) => ({ from: at[2 * i]!, to: at[2 * i + 1]!, low, high, ...more }))
+export const row = (low: number, high: number, at: number[], more: Partial<Pane> = {}): Pane[] => Array.from({ length: at.length / 2 }, (_, i) => ({ from: at[2 * i]!, to: at[2 * i + 1]!, low, high, ...more }))
 /** `n` equal openings between two points. */
-const even = (from: number, to: number, n: number, post = 0.3) => Array.from({ length: n }, (_, i) => { const w = (to - from + post) / n; return [from + w * i, from + w * (i + 1) - post] }).flat()
-const doors = (low: number, high: number, wide: number, at: number[], more: Partial<Door> = {}): Door[] => at.map((x) => ({ at: x, wide, low, high, ...more }))
-const gear = (high: number, wide: number, at: number[]) => Array.from({ length: at.length / 2 }, (_, i) => ({ from: at[2 * i]!, to: at[2 * i + 1]!, wide, high }))
-const bogie = (at: number, base: number, wheel: number, more: Partial<Bogie> = {}): Bogie => ({ at, base, wheel, ...more })
+export const even = (from: number, to: number, n: number, post = 0.3) => Array.from({ length: n }, (_, i) => { const w = (to - from + post) / n; return [from + w * i, from + w * (i + 1) - post] }).flat()
+export const doors = (low: number, high: number, wide: number, at: number[], more: Partial<Door> = {}): Door[] => at.map((x) => ({ at: x, wide, low, high, ...more }))
+export const gear = (high: number, wide: number, at: number[]) => Array.from({ length: at.length / 2 }, (_, i) => ({ from: at[2 * i]!, to: at[2 * i + 1]!, wide, high }))
+export const bogie = (at: number, base: number, wheel: number, more: Partial<Bogie> = {}): Bogie => ({ at, base, wheel, ...more })
 /** Moves a front back, to leave room for the coupler or the buffers that belong to the length of the car. */
-const set = (n: Nose, by: number): Nose => ({ ...n, profile: n.profile.map(([z, d]) => [z, d + by]) })
+export const set = (n: Nose, by: number): Nose => ({ ...n, profile: n.profile.map(([z, d]) => [z, d + by]) })
 type Loose = Partial<CarPlan> & { length: number }
 /** Joins the common part of a family and one car; dark bands connect the windows that stand between two doors. */
-function car(kit: Partial<CarPlan> & { outline: Outline; bands?: boolean }, part: Loose): CarPlan {
+export function car(kit: Partial<CarPlan> & { outline: Outline; bands?: boolean }, part: Loose): CarPlan {
   const { bands, ...rest } = kit, p: CarPlan = { gaps: [0.3, 0.3], windows: [], doors: [], bogies: [], roof: [], ...rest, ...part, areas: [...(kit.areas ?? []), ...(part.areas ?? [])] }
   if (bands) {
     const groups: Area[] = []
@@ -118,7 +128,7 @@ function design(plan: CarPlan, livery: Livery, kind: Design['kind']) {
   return id
 }
 type Part = CarPlan | { back: CarPlan } | { plan: CarPlan; livery: Livery; back?: boolean; kind?: Design['kind'] }
-function train(livery: Livery, parts: Part[], kind: Design['kind'] = 'coach'): Train {
+export function train(livery: Livery, parts: Part[], kind: Design['kind'] = 'coach'): Train {
   const cars = parts.map((p) => 'outline' in p ? { design: design(p, livery, kind), turned: false } : 'back' in p && typeof p.back === 'object' ? { design: design(p.back, livery, kind), turned: true } : 'plan' in p ? { design: design(p.plan, p.livery, p.kind ?? kind), turned: !!p.back } : never())
   return { cars, length: cars.reduce((s, c) => s + DESIGNS[c.design]!.plan.length, 0) }
 }
@@ -134,7 +144,7 @@ const TILT: Outline = [[1.12, 0.4], [1.3, 0.6], [1.415, 1.25], [1.39, 2.15], [1.
 const COACH: Outline = [[1.36, 1.03], [1.41, 1.2], [1.41, 2.85], [1.35, 3.35], [1.14, 3.72], [0.74, 3.96], [0.34, 4.04], [0, 4.05]]
 const ELECTRIC: Outline = [[1.4, 0.84], [1.5, 1.05], [1.5, 2.3], [1.37, 3.1], [1.16, 3.56], [0.78, 3.82], [0.36, 3.91], [0, 3.92]]
 const WIDE: Outline = [[1.3, 0.36], [1.43, 0.52], [1.5, 1.1], [1.5, 2.4], [1.42, 2.95], [1.22, 3.36], [0.82, 3.64], [0.38, 3.74], [0, 3.76]]
-const METRE: Outline = [[1.12, 0.36], [1.26, 0.52], [1.325, 1.05], [1.325, 2.4], [1.26, 2.9], [1.08, 3.26], [0.72, 3.48], [0.34, 3.56], [0, 3.58]]
+export const METRE: Outline = [[1.12, 0.36], [1.26, 0.52], [1.325, 1.05], [1.325, 2.4], [1.26, 2.9], [1.08, 3.26], [0.72, 3.48], [0.34, 3.56], [0, 3.58]]
 const HIGH: Outline = [[1.28, 0.86], [1.34, 1.04], [1.34, 2.5], [1.27, 2.95], [1.08, 3.28], [0.72, 3.5], [0.34, 3.58], [0, 3.6]]
 
 // ---------------------------------------------------------------- fronts
@@ -162,12 +172,13 @@ const LEANING: Nose = { ...sharp, guard: false, sweep: 0.2, round: 0.3, soft: 0.
   marks: [{ low: 0.9, high: 1.74, wide: 1.2, tone: 'front', round: 0.1 }, { low: 1.7, high: 3.35, wide: 1.14, wideTop: 0.98, tone: 'mask', layer: 2, round: 0.15 }, { low: 1.84, high: 2.9, wide: 1.04, wideTop: 0.92, tone: 'screen', layer: 3, round: 0.14 }],
   lamps: [{ y: 0.86, z: 1.28, wide: 0.26, high: 0.2 }] }
 const squeeze = (n: Nose, top: number, wide: number): Nose => { const k = (top - 0.4) / 3.55, z = (v: number) => 0.4 + (v - 0.4) * k; return { ...n, profile: n.profile.map(([a, d]) => [z(a), d * 0.8]), marks: n.marks.filter((m) => m.tone !== 'roof').map((m) => ({ ...m, low: z(m.low), high: z(m.high), wide: m.wide * wide, wideTop: (m.wideTop ?? m.wide) * wide })), lamps: n.lamps.map((l) => ({ ...l, y: l.y * wide, z: z(l.z) })), wiper: n.wiper && [z(n.wiper[0]), z(n.wiper[1])], top: n.top && z(n.top) } }
-const NARROW = squeeze(LEANING, 3.58, 0.92), CRYSTAL = squeeze(ANGLED, 3.58, 0.91)
+export const NARROW = squeeze(LEANING, 3.58, 0.92)
+const CRYSTAL = squeeze(ANGLED, 3.58, 0.91)
 const CAR: Nose = { ...LEANING, coupler: 'buffers', plough: false, profile: [[1.0, 0.1], [1.4, 0], [1.95, 0.1], [2.6, 0.55], [3.3, 1.15], [4.05, 2.0]], marks: [{ low: 1.05, high: 1.95, wide: 1.2, tone: 'front', round: 0.1 }, { low: 1.98, high: 3.2, wide: 1.14, wideTop: 1, tone: 'screen', layer: 3, round: 0.16 }], lamps: [{ y: 0.95, z: 1.52, wide: 0.24, high: 0.2 }], top: 3.42, wiper: [2.05, 2.7] }
 const ENGINE: Nose = { ...CAR, sweep: 0.3, round: 0.34, profile: [[1.0, 0.18], [1.35, 0.02], [1.7, 0], [2.0, 0.08], [2.6, 0.62], [3.1, 1.12], [3.55, 1.7], [3.92, 2.6]], marks: [{ low: 2.02, high: 3.12, wide: 1.2, wideTop: 1.02, tone: 'mask', layer: 2, round: 0.2 }, { low: 2.1, high: 3.04, wide: 1.12, wideTop: 0.96, tone: 'screen', layer: 3, round: 0.18 }], lamps: [{ y: 0.98, z: 1.52, wide: 0.42, high: 0.17 }], top: 3.24, mirror: 2.5 }
 
 /** The side windows of a cab. */
-const cab = (from: number, to: number, low: number, high: number, lean = 0.55): Pane => ({ from, to, low, high, lean, round: 0.22, tone: 'screen' })
+export const cab = (from: number, to: number, low: number, high: number, lean = 0.55): Pane => ({ from, to, low, high, lean, round: 0.22, tone: 'screen' })
 
 // ---------------------------------------------------------------- multiple units of standard gauge
 
@@ -388,7 +399,6 @@ export function trainOf(mode: number, operator: string, line: string, long: bool
 for (const c of ["L111R2222F2", "L2'1'R'F'2'2'"]) hauled('Re 460', c)
 for (const n of ['Tf 1116', '']) for (const c of ['L12R2', "L1'2'R'2'"]) hauled(n, c)
 hauled('', 'LSC2')
-export const COUNT = DESIGNS.length
 
 /** Where a car rests on the track, from its middle, front first. */
 export function pivots(c: { design: number; turned: boolean }): [number, number] {

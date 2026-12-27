@@ -3,7 +3,7 @@
 import * as THREE from 'three'
 import type { Area, CarPlan, Livery, Nose, Outline, Tone } from './stock'
 
-type P3 = [number, number, number]
+export type P3 = [number, number, number]
 /** What a surface is made of, read by the shader in cars.ts. */
 export const enum Stuff { Paint, Glass, Lamp, Metal, Dull, Screen, Display }
 const FIXED: Partial<Record<Tone, string>> = { glass: '#0b0f13', screen: '#0a0d10', frame: '#3b3f42', lamp: '#f4f3ea', dark: '#191b1d', rubber: '#0f1011', metal: '#5d6163', steel: '#77797a', first: '#f2c200', grille: '#2b2e31', seam: '#202326', display: '#2a1a08', gear: '#767b7f', insulator: '#6a4236' }
@@ -52,7 +52,7 @@ export class Front {
   }
 }
 
-class Sheet {
+export class Sheet {
   private p: number[] = []; private n: number[] = []; private c: number[] = []; private s: number[] = []
   private paints = new Map<Tone, [THREE.Color, Stuff]>()
   constructor(private livery: Livery) {}
@@ -92,6 +92,38 @@ class Sheet {
     const v = d.clone().cross(u), at = (o: P3, i: number, j: number): P3 => [o[0] + (u.x * i + v.x * j) * w / 2, o[1] + (u.y * i + v.y * j) * w / 2, o[2] + (u.z * i + v.z * j) * w / 2]
     for (const [i, j, k, l] of [[1, 1, 1, -1], [1, -1, -1, -1], [-1, -1, -1, 1], [-1, 1, 1, 1]] as const) { const m = u.clone().multiplyScalar((i + k) / 2).addScaledVector(v, (j + l) / 2), n: P3 = [m.x, m.y, m.z]; this.flat(at(a, i, j), at(b, i, j), at(b, k, l), at(a, k, l), n, tone) }
   }
+  /** An upright pipe or post, narrower or wider at the top. */
+  post(x: number, y: number, z0: number, z1: number, r0: number, r1: number, tone: Tone, parts = 12, lid: Tone | null = tone) {
+    const l = Math.hypot(z1 - z0, r0 - r1)
+    for (let i = 0; i < parts; i++) {
+      const a = (i / parts) * 2 * Math.PI, b = ((i + 1) / parts) * 2 * Math.PI, n = (t: number): P3 => [(Math.cos(t) * (z1 - z0)) / l, (Math.sin(t) * (z1 - z0)) / l, (r0 - r1) / l], at = (t: number, r: number, z: number): P3 => [x + Math.cos(t) * r, y + Math.sin(t) * r, z]
+      this.quad(at(a, r0, z0), at(b, r0, z0), at(b, r1, z1), at(a, r1, z1), n(a), n(b), n(b), n(a), tone)
+      if (lid) this.tri([x, y, z1], at(a, r1, z1), at(b, r1, z1), [0, 0, 1], [0, 0, 1], [0, 0, 1], lid)
+    }
+  }
+  /** A round bar or a drum between two points, closed at both ends. */
+  pipe(a: P3, b: P3, r: number, tone: Tone, parts = 12, end: Tone = tone) {
+    const d = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]).normalize(), u = new THREE.Vector3(0, 0, 1).cross(d); if (u.lengthSq() < 0.01) u.set(1, 0, 0); u.normalize()
+    const v = d.clone().cross(u), f: P3 = [d.x, d.y, d.z], g: P3 = [-d.x, -d.y, -d.z]
+    for (let i = 0; i < parts; i++) {
+      const n = (k: number): P3 => { const c = Math.cos((k / parts) * 2 * Math.PI), s = Math.sin((k / parts) * 2 * Math.PI); return [u.x * c + v.x * s, u.y * c + v.y * s, u.z * c + v.z * s] }, p = n(i), q = n(i + 1), at = (o: P3, n: P3): P3 => [o[0] + n[0] * r, o[1] + n[1] * r, o[2] + n[2] * r]
+      this.quad(at(a, p), at(b, p), at(b, q), at(a, q), p, p, q, q, tone); this.tri(b, at(b, p), at(b, q), f, f, f, end); this.tri(a, at(a, p), at(a, q), g, g, g, end)
+    }
+  }
+  /** A bent surface through rows of points. `inner` lies on the side its back is turned to. */
+  grid(rows: P3[][], inner: (p: P3) => P3, tone: Tone | ((row: number, column: number) => Tone)) {
+    const v = (a: P3, b: P3) => [b[0] - a[0], b[1] - a[1], b[2] - a[2]] as const, last = rows[0]!.length - 1
+    const normals = rows.map((r, i) => r.map((p, k): P3 => {
+      const [a, b, c] = v(rows[Math.max(0, i - 1)]![k]!, rows[Math.min(rows.length - 1, i + 1)]![k]!), [d, e, f] = v(r[Math.max(0, k - 1)]!, r[Math.min(last, k + 1)]!)
+      let n: P3 = [b * f - c * e, c * d - a * f, a * e - b * d]
+      const l = Math.hypot(...n) || 1, q = inner(p), out = n[0] * (p[0] - q[0]) + n[1] * (p[1] - q[1]) + n[2] * (p[2] - q[2]) < 0 ? -l : l
+      n = [n[0] / out, n[1] / out, n[2] / out]
+      return n
+    }))
+    for (let i = 0; i + 1 < rows.length; i++) for (let k = 0; k < last; k++) this.quad(rows[i]![k]!, rows[i]![k + 1]!, rows[i + 1]![k + 1]!, rows[i + 1]![k]!, normals[i]![k]!, normals[i]![k + 1]!, normals[i + 1]![k + 1]!, normals[i + 1]![k]!, typeof tone === 'function' ? tone(i, k) : tone)
+  }
+  /** A flat floor or roof between two edges that run along the vehicle. */
+  deck(left: P3[], right: P3[], up: 1 | -1, tone: Tone) { for (let i = 0; i + 1 < left.length; i++) this.flat(left[i]!, left[i + 1]!, right[i + 1]!, right[i]!, [0, 0, up], tone) }
   done() {
     const g = new THREE.BufferGeometry()
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3))
@@ -100,11 +132,12 @@ class Sheet {
   }
 }
 
-/** Height below which the body is open in front of the bogies. */
-const OPEN = 1.02
-
 export function build(plan: CarPlan, livery: Livery, fine: boolean): THREE.BufferGeometry {
-  const sheet = new Sheet(livery), o = plan.outline, L = plan.length, floor = o[0]![1], top = o[o.length - 1]![1], [gapFront, gapRear] = plan.gaps
+  const sheet = new Sheet(livery)
+  plan.draw?.(sheet, fine)
+  if (plan.bare) return sheet.done()
+  const OPEN = plan.open ?? 1.02 // below this the body is open around the wheels
+  const o = plan.outline, L = plan.length, floor = o[0]![1], top = o[o.length - 1]![1], [gapFront, gapRear] = plan.gaps
   const lift = fine ? LAYER : LAYER * 2.5 // the coarse surface wavers more
   const X = (s: number) => L / 2 - s // plans count from the front
   const nose = plan.nose && new Front(o, plan.nose), tail = plan.tail && new Front(o, plan.tail)
@@ -124,8 +157,8 @@ export function build(plan: CarPlan, livery: Livery, fine: boolean): THREE.Buffe
   if (nose || tail) for (let i = levels.length - 2; i >= 0; i--) { const a = levels[i]!, b = levels[i + 1]!, n = Math.ceil(Math.hypot(b - a, sideAt(o, b - 1e-6).y - sideAt(o, a + 1e-6).y) / (fine ? 0.2 : 0.7)); levels.splice(i + 1, 0, ...Array.from({ length: n - 1 }, (_, k) => a + ((b - a) * (k + 1)) / n)) }
   // the front bends fastest along its rim
   if (fine && (nose || tail)) { levels.push(...[0.004, 0.015, 0.035, 0.07, 0.12].flatMap((d) => [floor + d, top - d])); levels.sort((a, b) => a - b) }
-  const smooth = (z: number): [number, number] => { let i = 0; while (i < o.length - 2 && o[i + 1]![1] < z - 1e-6) i++; const t = (z - o[i]![1]) / (o[i + 1]![1] - o[i]![1]), a = facing[i]!, b = facing[i + 1]!; return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t] }
-  const wells = plan.bogies.filter((b) => !b.hidden).map((b) => [b.at - b.base / 2 - b.wheel - 0.32, b.at + b.base / 2 + b.wheel + 0.32] as const)
+  const smooth = (z: number): [number, number] => { let i = 0; while (i < o.length - 2 && o[i + 1]![1] < z - 1e-6) i++; const t = (z - o[i]![1]) / (o[i + 1]![1] - o[i]![1]), a = facing[i]!, b = facing[i + 1]!, ny = a[0] + (b[0] - a[0]) * t, nz = a[1] + (b[1] - a[1]) * t, l = Math.hypot(ny, nz); return [ny / l, nz / l] }
+  const wells = plan.bogies.filter((b) => !b.hidden).map((b) => { const r = b.base / 2 + b.wheel + (b.road ? 0.13 : 0.32); return [b.at - r, b.at + r] as const })
   const wall = (z0: number, z1: number, from: (z: number) => number, to: (z: number) => number, tone: Tone) => {
     const a = sideAt(o, z0), b = sideAt(o, z1), na = smooth(z0), nb = smooth(z1)
     for (const h of [1, -1]) this_(h)
@@ -143,6 +176,22 @@ export function build(plan: CarPlan, livery: Livery, fine: boolean): THREE.Buffe
       if (from > L) break
     }
   }
+  /** The body around the round openings of road wheels, between two heights. */
+  const arches = (tone: Tone, low: number, high: number, layer: number) => {
+    for (const b of plan.bogies) if (b.road && !b.other) {
+      const r = b.wheel + 0.13, n = fine ? 14 : 6, end = b.base / 2 + r, xs = [-end, end]
+      for (let i = 1; i < n; i++) { const c = Math.cos((i / n) * Math.PI) * r; xs.push(c + (b.base / 2) * Math.sign(c || 1)) }
+      if (b.base) xs.push(-b.base / 2, b.base / 2)
+      xs.sort((p, q) => p - q)
+      const over = (x: number) => { const d = Math.max(0, Math.abs(x) - b.base / 2); return b.wheel + Math.sqrt(Math.max(0, r * r - d * d)) }
+      for (let i = 0; i + 1 < xs.length; i++) {
+        const x0 = X(b.at + xs[i]!), x1 = X(b.at + xs[i + 1]!), a = Math.max(low, over(xs[i]!)), c = Math.max(low, over(xs[i + 1]!)), top = Math.min(high, OPEN)
+        if (Math.min(a, c) >= top) continue
+        for (const h of [1, -1]) { const at = (x: number, z: number): P3 => [x, h * (sideAt(o, z).y + layer * lift), z], n: P3 = [0, h, 0]; sheet.flat(at(x0, Math.min(a, top)), at(x1, Math.min(c, top)), at(x1, top), at(x0, top), n, tone) }
+      }
+    }
+  }
+  arches('skirt', floor, OPEN, 0)
   // underside
   sheet.box(X(L - gapRear - 0.3 - (tail ? 1.2 : 0)), X(gapFront + 0.3 + (nose ? 1.2 : 0)), -0.9, 0.9, Math.max(0.62, Math.min(floor, 0.95)), 1.1, 'dark')
   for (const b of plan.boxes ?? []) for (const h of [1, -1]) sheet.box(X(b.to), X(b.from), Math.min(h * b.y, h * (b.y - 0.55)), Math.max(h * b.y, h * (b.y - 0.55)), b.low, b.high, b.tone ?? 'grille')
@@ -150,6 +199,7 @@ export function build(plan: CarPlan, livery: Livery, fine: boolean): THREE.Buffe
   /** A plate on both sides of the body. Counts from the front of the car; `lean` tilts its front edge backwards. */
   const plate = (from: number, to: number, low: number, high: number, tone: Tone, layer: number, r = 0, lean = 0, hands = [1, -1]) => {
     if (to - from < 0.02 || high - low < 0.01) return
+    const slack = livery.around && layer <= 1 ? -0.02 : 0.004 // stripes that run on around the front overlap a little at its rim
     const zs = [low, high, ...o.map((p) => p[1]).filter((z) => z > low + 1e-3 && z < high - 1e-3)], corner = fine && r > 0 ? 4 : 0
     for (let k = 1; k <= corner; k++) { const a = (k / corner) * (Math.PI / 2); zs.push(low + r * (1 - Math.cos(a)), high - r * (1 - Math.cos(a))) }
     zs.sort((a, b) => a - b)
@@ -159,7 +209,7 @@ export function build(plan: CarPlan, livery: Livery, fine: boolean): THREE.Buffe
       if (z1 - z0 < 1e-4) continue
       const row = (z: number) => {
         const at = o.findIndex((p) => Math.abs(p[1] - z) < 1e-6), side = sideAt(o, z), [ny, nz] = at > 0 ? facing[at]! : [side.ny, side.nz], n = smooth(z), k = inset(z), out = layer * lift
-        const f = Math.min(edge(z, 'front') - 0.004, X(from + k + lean * (z - low))), b = Math.max(edge(z, 'rear') + 0.004, X(to - k)), y = h * (side.y + ny * out)
+        const f = Math.min(edge(z, 'front') - slack, X(from + k + lean * (z - low))), b = Math.max(edge(z, 'rear') + slack, X(to - k)), y = h * (side.y + ny * out)
         return { a: [b, y, z + nz * out] as P3, b: [Math.max(b, f), y, z + nz * out] as P3, n: [0, h * n[0], n[1]] as P3 }
       }
       const p = row(z0), q = row(z1)
@@ -176,21 +226,23 @@ export function build(plan: CarPlan, livery: Livery, fine: boolean): THREE.Buffe
     if (low >= OPEN) continue
     let s = from
     for (const [b, e] of [...[...wells].sort((p, q) => p[0] - q[0]), [to, to] as const]) { if (b > s) plate(s, Math.min(b, to), low, Math.min(a.high, OPEN), a.tone, a.layer ?? 1); s = Math.max(s, e) }
+    if (a.from === undefined) arches(a.tone, low, a.high, a.layer ?? 1)
   }
   if (plan.band) for (const b of plan.band) plate(b.from ?? 0, b.to ?? L, b.low, b.high, 'band', 2, 0.06)
   if (plan.first) for (const f of plan.first) plate(f.from!, f.to!, f.low, f.high, 'first', 4)
   for (const w of plan.windows) {
-    if (fine && !plan.band) plate(w.from - 0.05, w.to + 0.05, w.low - 0.05, w.high + 0.05, 'rubber', 3, 0.14, w.lean)
-    plate(w.from, w.to, w.low, w.high, w.tone ?? 'glass', 4, w.round ?? 0.1, w.lean)
+    const hands = w.side ? [w.side] : [1, -1]
+    if (fine && !plan.band) plate(w.from - 0.05, w.to + 0.05, w.low - 0.05, w.high + 0.05, 'rubber', 3, 0.14, w.lean, hands)
+    plate(w.from, w.to, w.low, w.high, w.tone ?? 'glass', 4, w.round ?? 0.1, w.lean, hands)
   }
   for (const d of plan.doors) {
-    const a = d.at - d.wide / 2, b = d.at + d.wide / 2
-    if (fine) plate(a - 0.03, b + 0.03, d.low - 0.02, d.high + 0.03, 'seam', 3, 0.05)
-    plate(a, b, d.low, d.high, d.tone ?? 'door', 4, 0.04)
+    const a = d.at - d.wide / 2, b = d.at + d.wide / 2, hands = d.side ? [d.side] : [1, -1]
+    if (fine) plate(a - 0.03, b + 0.03, d.low - 0.02, d.high + 0.03, 'seam', 3, 0.05, 0, hands)
+    plate(a, b, d.low, d.high, d.tone ?? 'door', 4, 0.04, 0, hands)
     const leaves = d.wide > 1.05 ? 2 : 1, wide = d.wide / leaves
-    for (let i = 0; i < leaves; i++) plate(a + wide * i + wide * 0.2, a + wide * (i + 1) - wide * 0.2, d.low + (d.high - d.low) * (d.sill ?? 0.42), d.high - 0.22, 'glass', 5, 0.08)
-    if (fine && leaves > 1) plate(d.at - 0.012, d.at + 0.012, d.low, d.high, 'seam', 5)
-    if (fine) plate(a - 0.1, b + 0.1, d.low - 0.1, d.low - 0.04, 'metal', 5)
+    for (let i = 0; i < leaves; i++) plate(a + wide * i + wide * 0.2, a + wide * (i + 1) - wide * 0.2, d.low + (d.high - d.low) * (d.sill ?? 0.42), d.high - 0.22, 'glass', 5, 0.08, 0, hands)
+    if (fine && leaves > 1) plate(d.at - 0.012, d.at + 0.012, d.low, d.high, 'seam', 5, 0, 0, hands)
+    if (fine) plate(a - 0.1, b + 0.1, d.low - 0.1, d.low - 0.04, 'metal', 5, 0, 0, hands)
   }
 
   // both ends
@@ -240,6 +292,14 @@ export function build(plan: CarPlan, livery: Livery, fine: boolean): THREE.Buffe
   // bogies
   for (const b of plan.bogies) {
     if (b.other) continue
+    if (b.road) {
+      for (const a of b.base ? [-b.base / 2, b.base / 2] : [0]) for (const h of [1, -1]) {
+        const y = sideAt(o, 0.9).y - 0.05, at = X(b.at) + a, n = fine ? 28 : 12 // one corner points straight down to the road
+        sheet.wheel(at, b.wheel, b.wheel, h * (y - 0.3), h * y, 'rubber', n); sheet.wheel(at, b.wheel, b.wheel * 0.62, h * (y + 0.004), h * (y + 0.012), 'steel', n); sheet.wheel(at, b.wheel, b.wheel * 0.27, h * (y + 0.013), h * (y + 0.05), 'dark', n)
+      }
+      sheet.box(X(b.at) - b.base / 2 - b.wheel - 0.13, X(b.at) + b.base / 2 + b.wheel + 0.13, -0.78, 0.78, 0.4, OPEN, 'dark')
+      continue
+    }
     const x = X(b.at), g = plan.gauge === 1 ? 0.52 : 0.76, r = b.wheel, axles = b.axles === 3 ? [-b.base / 2, 0, b.base / 2] : b.axles === 1 ? [0] : [-b.base / 2, b.base / 2], out = g + 0.24, long = b.base / 2 + r * 0.72
     for (const a of axles) for (const h of [1, -1]) {
       sheet.wheel(x + a, r, r, h * (g - 0.065), h * (g + 0.065), 'steel', fine ? 24 : 8)
@@ -270,6 +330,11 @@ export function build(plan: CarPlan, livery: Livery, fine: boolean): THREE.Buffe
     sheet.bar(foot, knee, 0.09, 'metal')
     if (fine) { sheet.bar([foot[0] - k * 0.35, 0.05, foot[2]], [knee[0] + k * 0.12, 0.05, knee[2] - 0.12], 0.035, 'metal'); for (const h of [1, -1]) sheet.bar(knee, [head[0], h * 0.32, head[2]], 0.045, 'metal') } else sheet.bar(knee, head, 0.07, 'metal')
     for (const a of fine ? [-0.18, 0.18] : [0]) { sheet.box(head[0] + a - 0.03, head[0] + a + 0.03, -0.55, 0.55, wire - 0.07, wire - 0.02, 'dark'); if (fine) for (const h of [1, -1]) sheet.bar([head[0] + a, h * 0.55, wire - 0.045], [head[0] + a, h * 0.76, wire - 0.22], 0.035, 'insulator') }
+  }
+  if (plan.poles) for (const h of [1, -1]) {
+    // trolley poles lean back to the two wires, 0.6 m apart
+    const x = X(plan.poles), foot: P3 = [x, h * 0.32, top + 0.18], head: P3 = [x - 5.6, h * 0.3, 5.5]
+    sheet.box(x - 0.35, x + 0.25, h * 0.32 - 0.12, h * 0.32 + 0.12, top - 0.02, top + 0.24, 'gear'); sheet.bar(foot, head, 0.06, 'metal'); if (fine) sheet.box(head[0] - 0.12, head[0] + 0.05, h * 0.3 - 0.04, h * 0.3 + 0.04, 5.46, 5.56, 'dark')
   }
   return sheet.done()
 }

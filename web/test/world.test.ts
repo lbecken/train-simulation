@@ -8,7 +8,7 @@ import { Fleet } from '../src/sim'
 import { between, KX, KY, local, toLocal, toPlace } from '../src/world/geo'
 import type { Land } from '../src/world/land'
 import { Rails } from '../src/world/rails'
-import { DESIGNS, pivots } from '../src/world/stock'
+import { DESIGNS, pivots } from '../src/world/town'
 import { ropes, scene, Shape, STRIDE3 } from '../src/world/scene'
 
 const file = (name: string) => readFileSync(new URL(`../public/data/${name}`, import.meta.url))
@@ -86,6 +86,17 @@ describe.each([['Bern', 7.4391, 46.9488, 600, 640], ['Zürich HB', 8.5392, 47.37
     expect(on / trains).toBeGreaterThan(0.9)
     expect(widest).toBeLessThan(2.5); expect(all / joints).toBeLessThan(0.25)
   })
+})
+
+test('buses and funiculars do not stand inside each other', () => {
+  const lon = 8.5405, lat = 47.372, count = [0, 0]
+  for (let from = TIME; from < TIME + 1800; from += 120) {
+    const f = scene({ from, to: from + 0.1, origin: { lon, lat }, centre: { lon, lat }, reach: 5000, groups: Array(9).fill(true), selected: -1 }, [main, bus], rails, land), list: number[][] = []
+    for (let i = 0; i < f.count; i++) { const o = i * STRIDE3, d = f.data, kind = d[o + 13]!; if (kind === Shape.Bus || kind === Shape.Slope) list.push([f.keys[i]!, kind, (d[o]! + d[o + 3]!) / 2, (d[o + 1]! + d[o + 4]!) / 2]) }
+    for (const a of list) { count[0]!++; if (list.some((b) => b[0] !== a[0] && b[1] === a[1] && Math.hypot(a[2]! - b[2]!, a[3]! - b[3]!) < 2)) count[1]!++ }
+  }
+  expect(count[0]).toBeGreaterThan(1000)
+  expect(count[1]! / count[0]!).toBeLessThan(0.01)
 })
 
 test('cable cars have ropes', () => {

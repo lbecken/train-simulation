@@ -150,6 +150,9 @@ async function three() {
   // the followed train is drawn from its own measurements, not as a simple shape
   const drawn = await p.evaluate(() => { const w = window.world, f = w.stream.frame, key = w.followed?.key; let cars = 0, real = 0; for (let i = 0; i < f.count; i++) if (f.keys[i] === key) { cars++; if (f.data[i * 20 + 18] >= 0) real++ } return [cars, real, [...w.cars.units.sets.values()].reduce((s, x) => s + x.n, 0)] })
   check('the followed train is a model of the real one', drawn[0] > 0 && drawn[0] === drawn[1] && drawn[2] >= drawn[0], `${drawn[1]} of ${drawn[0]} cars, ${drawn[2]} models in view`)
+  // so is everything else around the station: trams, buses and boats
+  const kinds = await p.evaluate(() => { const f = window.world.stream.frame, out = {}; for (let i = 0; i < f.count; i++) { const k = f.data[i * 20 + 13]; (out[k] ??= new Set()).add(f.data[i * 20 + 18]) } return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, v.size])) })
+  check('trams and buses have models of their own', kinds[3] > 1 && kinds[4] > 3, JSON.stringify(kinds))
   await p.locator('.search input').fill('landquart')
   await p.waitForSelector('.hits li')
   await p.keyboard.press('Enter')
@@ -169,6 +172,8 @@ async function three() {
   await p.waitForTimeout(2500)
   const far = await p.evaluate(() => { const w = window.world; return [w.where().lon, w.followed ? w.followed.at.distanceTo(w.controls.target) : -1, w.where().distance] })
   check('a train at the other end of the country can be followed', far[0] < 6.7 && far[1] >= 0 && far[1] < 30, far.map((x) => x.toFixed(2)).join(' '))
+  // the tracks around the followed train have to be there first
+  for (let i = 0; i < 40 && (await standing())[0] <= 3; i++) await p.waitForTimeout(500)
   // the origin of the scene moves along on long rides: nothing may vanish, jump or leave the rails
   const moved = await p.evaluate(async () => {
     const w = window.world, before = w.where(), sign = w.names.find((n) => n.hit), side = sign?.at.distanceTo(w.controls.target), count = w.stream.frame.count

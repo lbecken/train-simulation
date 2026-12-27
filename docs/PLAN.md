@@ -4,8 +4,8 @@ A web app that shows every train, bus, tram, boat and cable car in Switzerland m
 tracks, roads and lakes, driven by the official 2027 timetable and the current Swiss time.
 Pick a region or a station, watch it in 3D, and read its departure board.
 
-Status: the living map (phase 1) and the 3D view of the whole country (phase 2) are built. Next are real
-train models.
+Status: the living map (phase 1), the 3D view of the whole country (phase 2) and the models of real vehicles
+(phase 3) are built. Next is the guide.
 
 ![Every train in Switzerland, computed from the 2027 timetable](images/feasibility-2027-01-12.png)
 
@@ -156,9 +156,8 @@ Each phase ends with something you can open and use.
 
 1. **Living map (built).** Data build, national 2D map with all vehicles, time control, station boards.
 2. **3D view (built).** Trains centred at platforms; terrain, buildings, tracks, bridges, platforms, overhead line and all vehicles to scale, everywhere in the country, by day and night.
-3. **Real trains (types built).** The common Swiss train types recognisable by their shape, in the 3D view only.
-   Still open: trams, buses and boats at the same quality, trees, signals and station furniture. Later a historical set from the 1960s, such as the Crocodile
-   and the Ae 6/6.
+3. **Real vehicles (built).** Today's train types, trams, buses, boats, funiculars and cable cars recognisable by their
+   shape, in the 3D view only. Still open: trees, signals, tram wires and station furniture.
 4. **Depth.** Guide, driver's-eye camera, diorama mode, sound.
 5. **Finish.** Phones, accessibility, all languages, offline use.
 
