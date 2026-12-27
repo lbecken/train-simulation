@@ -45,6 +45,11 @@ export interface VehicleInfo {
 export interface Hit { pack: number; station: number; uic: number; name: string; x: number; y: number; visits: number }
 export interface Spot { x: number; y: number; angle: number; hop: number; vertex: number; along: number; standing: boolean }
 
+/** A point on a path: the vertex number has a fraction for places between two vertices. */
+export interface Axle { x: number; y: number; path: number; vertex: number }
+export interface Car { x: number; y: number; angle: number; front: Axle; rear: Axle }
+interface Piece { x0: number; y0: number; x1: number; y1: number; d0: number; d1: number; path: number; k0: number; k1: number }
+
 export interface Vehicle {
   key: number; trip: number; mode: number; group: number; first: number; count: number
   arr: Float64Array; dep: Float64Array; length: number; cursor: number
@@ -263,52 +268,72 @@ export class Fleet {
   }
 
   /** Centre and heading of every car, following the track. Trains that start, end or reverse stand on their own track. */
-  body(v: Vehicle, at: Spot): { x: number; y: number; angle: number }[] {
+  body(v: Vehicle, at: Spot): Car[] {
     const scale = metresAt(at.y), { px, py } = this, half = v.length / 2
+    // the line ahead of and behind the vehicle, in pieces between two points
     const walk = (dir: 1 | -1, need: number) => {
-      const pts: [number, number, number][] = [[at.x, at.y, 0]]
-      let hop = at.hop, k = dir > 0 ? at.vertex + 1 : at.vertex, d = 0
+      const pieces: Piece[] = []
+      let hop = at.hop, d = 0, x = at.x, y = at.y, path = this.patternPath[v.first + hop]!, k = dir > 0 ? at.vertex + 1 : at.vertex, before = at.vertex + at.along
+      const add = (j: number, on: number) => {
+        const l = Math.hypot(px[j]! - x, py[j]! - y) * scale
+        if (l >= 0.01) { pieces.push({ x0: x, y0: y, x1: px[j]!, y1: py[j]!, d0: d, d1: d + l, path: on, k0: before, k1: j }); d += l; x = px[j]!; y = py[j]! }
+        before = j
+      }
       for (;;) {
-        const path = this.patternPath[v.first + hop]!, a = this.pathStart[path]!, b = this.pathStart[path + 1]! - 1
-        for (; dir > 0 ? k <= b : k >= a; k += dir) {
-          const p = pts[pts.length - 1]!, l = Math.hypot(px[k]! - p[0], py[k]! - p[1]) * scale
-          if (l < 0.01) continue
-          d += l; pts.push([px[k]!, py[k]!, d])
-          if (d >= need) return pts
-        }
+        const a = this.pathStart[path]!, b = this.pathStart[path + 1]! - 1
+        for (; dir > 0 ? k <= b : k >= a; k += dir) { add(k, path); if (d >= need) return pieces }
         if (!this.joins(v, dir > 0 ? hop : hop - 1)) {
           const tail = (dir > 0 ? this.pathAfter : this.pathBefore)[path]!
-          if (tail >= 0) for (let j = this.pathStart[tail]!; j < this.pathStart[tail + 1]! && d < need; j++) {
-            const p = pts[pts.length - 1]!, l = Math.hypot(px[j]! - p[0], py[j]! - p[1]) * scale
-            if (l >= 0.01) { d += l; pts.push([px[j]!, py[j]!, d]) }
-          }
-          return pts
+          if (tail >= 0) { before = this.pathStart[tail]!; for (let j = before; j < this.pathStart[tail + 1]! && d < need; j++) add(j, tail) }
+          return pieces
         }
         hop += dir
-        const next = this.patternPath[v.first + hop]!
-        k = dir > 0 ? this.pathStart[next]! : this.pathStart[next + 1]! - 1
+        path = this.patternPath[v.first + hop]!
+        k = before = dir > 0 ? this.pathStart[path]! : this.pathStart[path + 1]! - 1
       }
     }
-    const ahead = walk(1, v.length + 5), behind = walk(-1, v.length + 5)
-    const free = ahead[ahead.length - 1]![2], back = behind[behind.length - 1]![2]
+    const ahead = walk(1, v.length + 5), behind = walk(-1, v.length + 5), free = ahead.length ? ahead[ahead.length - 1]!.d1 : 0, back = behind.length ? behind[behind.length - 1]!.d1 : 0
     let front = half
     if (free < half) front = free
     if (back < v.length - front) front = Math.min(v.length - back, Math.max(free, half))
-    const point = (s: number): [number, number] => {
+    const point = (s: number): Axle => {
       const line = s >= 0 ? ahead : behind, d = Math.abs(s)
-      let i = 1
-      while (i < line.length - 1 && line[i]![2] < d) i++
-      if (line.length < 2) return [at.x + (Math.cos(at.angle) * s) / scale, at.y + (Math.sin(at.angle) * s) / scale]
-      const p = line[i - 1]!, q = line[i]!, f = (d - p[2]) / (q[2] - p[2] || 1)
-      return [p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f]
+      if (!line.length) return { x: at.x + (Math.cos(at.angle) * s) / scale, y: at.y + (Math.sin(at.angle) * s) / scale, path: this.patternPath[v.first + at.hop]!, vertex: at.vertex + at.along }
+      let i = 0
+      while (i < line.length - 1 && line[i]!.d1 < d) i++
+      const p = line[i]!, f = (d - p.d0) / (p.d1 - p.d0)
+      return { x: p.x0 + (p.x1 - p.x0) * f, y: p.y0 + (p.y1 - p.y0) * f, path: p.path, vertex: Math.min(Math.max(p.k0, p.k1), Math.max(Math.min(p.k0, p.k1), p.k0 + (p.k1 - p.k0) * f)) }
     }
-    const f = this.meta.formations[this.tripFormation[v.trip]!], n = Math.max(1, f ? f.cars.replace(/'/g, '').length : Math.round(v.length / CAR[v.group]!)), step = v.length / n
-    const cars = []
+    const f = this.meta.formations[this.tripFormation[v.trip]!], n = Math.max(1, f ? f.cars.replace(/'/g, '').length : Math.round(v.length / CAR[v.group]!)), step = v.length / n, cars: Car[] = []
     for (let i = 0; i < n; i++) {
       const mid = front - (i + 0.5) * step, a = point(mid + step * 0.36), b = point(mid - step * 0.36)
-      cars.push({ x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, angle: Math.atan2(a[1] - b[1], a[0] - b[0]) })
+      cars.push({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, angle: Math.atan2(a.y - b.y, a.x - b.x), front: a, rear: b })
     }
     return cars
+  }
+
+  private relief?: { first: Int32Array; share: Uint16Array; height: Int32Array; kind: Uint8Array; along: Float32Array }
+  /** Adds the height profiles of data/relief.sns. */
+  raise(get: (name: string) => ArrayLike<number>) {
+    this.relief = { first: get('first') as Int32Array, share: get('share') as Uint16Array, height: get('height') as Int32Array, kind: get('kind') as Uint8Array, along: new Float32Array(this.px.length).fill(-1) }
+  }
+  /** Height of the track under an axle in metres above sea level, NaN where it is not known. */
+  height(a: Axle): number {
+    const r = this.relief
+    if (!r || a.path < 0) return NaN
+    const from = this.pathStart[a.path]!, to = this.pathStart[a.path + 1]! - 1
+    if (r.along[from]! < 0) {
+      let d = 0
+      r.along[from] = 0
+      for (let k = from + 1; k <= to; k++) { d += Math.hypot(this.px[k]! - this.px[k - 1]!, this.py[k]! - this.py[k - 1]!) * metresAt(this.py[k]!); r.along[k] = d }
+      for (let k = from; k <= to; k++) r.along[k] = (r.along[k]! / (d || 1)) * 65535
+    }
+    const k = Math.min(to - 1, Math.floor(a.vertex)), s = r.along[k]! + (r.along[k + 1]! - r.along[k]!) * (a.vertex - k)
+    let lo = r.first[a.path]!, hi = r.first[a.path + 1]! - 1
+    if (hi <= lo) return NaN
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (r.share[mid]! <= s) lo = mid; else hi = mid }
+    const z0 = r.height[lo]!, z1 = r.height[lo + 1]!, s0 = r.share[lo]!, s1 = r.share[lo + 1]!
+    return z0 < 0 || z1 < 0 ? NaN : (z0 + (z1 - z0) * (s1 > s0 ? Math.min(1, Math.max(0, (s - s0) / (s1 - s0))) : 0)) / 100
   }
 
   /** Metres travelled since the first stop on the mapped hop, used for speed and distance. */

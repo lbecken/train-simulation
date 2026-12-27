@@ -71,6 +71,10 @@ figcaption { color: var(--muted); font-size: 12.5px; margin-top: 7px } .gap { ma
 .stops li:not(:last-child):after { content: ""; position: absolute; left: 50px; top: 50%; height: 100%; width: 2px; background: linear-gradient(var(--red) var(--done), var(--later) var(--done)); pointer-events: none }
 .dot { width: 10px; height: 10px; border-radius: 5px; background: var(--panel); border: 2px solid var(--off); position: relative; z-index: 1 } .passed .dot { background: var(--red); border-color: var(--red) } .passed button { color: var(--muted) } .next .dot { border-color: var(--red) } .next .to { font-weight: 600 }
 
+.world { position: absolute; inset: 0; overflow: hidden; background: #b9cfe0 } .world canvas { display: block; touch-action: none; outline: none }
+.place { position: absolute; left: 0; top: 0; margin: -13px 0 0 -6px; padding: 3px 8px; border: 0; border-radius: 3px; background: rgb(16 22 29 / .74); color: #fff; font: 600 12.5px/1.45 inherit; font-family: inherit; white-space: nowrap; cursor: pointer } .place:hover { background: rgb(16 22 29 / .94) }
+.status { position: absolute; left: 50%; top: 24px; transform: translateX(-50%); margin: 0; padding: 9px 16px; border-radius: 4px; background: var(--glass); border: 1px solid var(--line) }
+.three { font-weight: 700; font-size: 13px; padding: 0; justify-content: center } .tools .three[aria-pressed=true] { background: var(--ink); color: var(--panel) }
 .tools { position: absolute; right: 440px; top: 20px; display: flex; flex-direction: column } .tools .button + .button { margin-top: -1px } .tools .button { border-radius: 0; background: var(--glass) } .tools .button:first-child { border-radius: 4px 4px 0 0 } .tools .button:last-child { border-radius: 0 0 4px 4px }
 .legend { padding: 0 0 5px 36px; font-size: 12px; color: var(--muted) } .legend li { display: flex; align-items: center; gap: 8px; padding: 2px 0 } .list .legend i { width: 14px; height: 6px; border-radius: 3px } .list .legend i:after { content: none } .legend b { font-weight: 500 }
 .credits { position: absolute; right: 440px; bottom: 104px; color: var(--muted); font-size: 11px; background: var(--glass); padding: 1px 7px; border-radius: 3px } .credits a { text-decoration: none } .credits a:hover { text-decoration: underline }
@@ -91,7 +95,7 @@ progress { appearance: none; width: 220px; height: 3px; margin-top: 12px; border
   .corner { left: 12px; top: max(12px, env(safe-area-inset-top)); width: auto; padding: 9px 12px 10px } .time { font-size: 38px } .date { font-size: 14px; margin-top: 5px }
   .layers { position: fixed; right: 12px; top: max(12px, env(safe-area-inset-top)); margin: 0; display: flex; flex-direction: column; align-items: flex-end } .layers .opener { display: inline-flex; background: var(--glass); width: 44px; height: 44px }
   .list { display: none } .open .list { display: block; margin-top: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 4px 14px; width: 250px; box-shadow: 0 8px 28px rgba(10, 20, 28, .18); position: relative; z-index: 6 } .list button { padding: 11px 0; font-size: 14px } 
-  .tools { display: none }
+  .tools { right: 12px; top: 128px } .tools .button { display: none } .tools .three { display: flex; width: 44px; height: 44px; border-radius: 4px }
   .panel { left: 0; width: auto; top: auto; bottom: calc(100px + env(safe-area-inset-bottom)); height: 38%; border: solid var(--line); border-width: 1px 0; padding: 12px 16px 0 } .bar { margin-bottom: 10px } .search input, .bar select, .bar .button { height: 40px; font-size: 16px } .search > .icon { top: 12px }
   .panel:has(.head) .bar { display: none }
   .scroll { margin: 0 -16px; padding: 0 16px 16px } .board button, .stops button { width: calc(100% + 32px); margin: 0 -16px; padding-left: 16px; padding-right: 16px }

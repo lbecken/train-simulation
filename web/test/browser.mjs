@@ -1,4 +1,4 @@
-// Drives the built app in a real browser. Usage: vite preview --port 4173 & node test/browser.mjs [journey|controls|touch]
+// Drives the built app in a real browser. Usage: vite preview --port 4173 & node test/browser.mjs [journey|controls|touch|three]
 import { createRequire } from 'node:module'
 const { chromium } = createRequire(import.meta.url)('playwright')
 const proxy = process.env.HTTPS_PROXY, url = process.env.APP_URL ?? 'http://127.0.0.1:4173/'
@@ -37,14 +37,15 @@ async function journey() {
       const out = [], tag = document.querySelector('.tag'), began = performance.now(); let last = null
       const look = () => {
         const m = /translate\(([-\d.]+)px, ?([-\d.]+)px/.exec(tag.style.transform), t = performance.now()
-        if (m && !tag.hidden) { const at = [+m[1], +m[2], t]; if (last) out.push([Math.hypot(at[0] - last[0], at[1] - last[1]), t - last[2]]); last = at }
+        if (m && !tag.hidden) { const at = [+m[1], +m[2], +tag.dataset.clock]; if (last && at[2] !== last[2]) out.push([Math.hypot(at[0] - last[0], at[1] - last[1]), at[2] - last[2]]); last = at }
         if (t - began < 5000) requestAnimationFrame(look); else done(out)
       }
       look()
     }))
-    const zoom = 12.6, metre = (512 * 2 ** zoom) / (40075016 * Math.cos((47 * Math.PI) / 180)), most = (250 / 3.6) * speed * metre
-    const total = steps.reduce((n, x) => n + x[0], 0), worst = Math.max(...steps.map(([d, ms]) => (d / Math.max(ms, 150)) * 1000))
-    check(`movement at ${speed}× stays within a real train's speed`, steps.length > 5 && total > 1 && worst < most, `${worst.toFixed(0)} of at most ${most.toFixed(0)} px/s, ${steps.length} frames`)
+    // measured against the clock of the simulation, so a slow computer changes nothing
+    const zoom = 12.6, metre = (512 * 2 ** zoom) / (40075016 * Math.cos((47 * Math.PI) / 180)), most = (250 / 3.6) * metre
+    const total = steps.reduce((n, x) => n + x[0], 0), worst = Math.max(...steps.map(([d, s]) => d / Math.max(s, 0.5)))
+    check(`movement at ${speed}× stays within a real train's speed`, steps.length > 5 && total > 1 && worst < most, `${(worst / metre * 3.6).toFixed(0)} of at most 250 km/h, ${steps.length} frames`)
   }
   await p.keyboard.press('Escape')
   check('no errors during the journey', !p.problems.length, p.problems.join(' | '))
@@ -86,7 +87,41 @@ async function touch() {
   check('no errors on the phone', !p.problems.length, p.problems.join(' | '))
 }
 
-const all = { journey, controls, touch }, wanted = process.argv.slice(2)
+async function three() {
+  // without a graphics card every picture is slow, so the window is small and shadows are off
+  const p = await open('?at=2027-01-12T10:28&station=8507000&quality=low', { width: 900, height: 560 })
+  await p.waitForSelector('.board button')
+  await p.locator('.three').click()
+  const state = () => p.evaluate(() => ({ ...window.world?.state, ...window.world?.where() }))
+  await p.waitForFunction(() => window.world?.state.tracks > 1 && window.world.state.cars > 50 && window.world.state.terrain > 40 && window.world.state.houses > 0, null, { timeout: 60000 }).catch(() => {})
+  const s = await state()
+  check('3D shows terrain, buildings, tracks and vehicles', s.tracks > 1 && s.cars > 50 && s.terrain > 40 && s.houses > 0 && s.failed === 0, JSON.stringify(s))
+  // every rail vehicle in the open must stand on a drawn rail: compare its axles with the nearest rail
+  const off = await p.evaluate(() => {
+    const w = window.world, f = w.stream.frame, rails = []
+    for (const t of w.tracks.values()) if (t !== 'loading') { const m = t.group.matrix.elements, g = t.group.children.find((c) => c.name === 'fine')?.children[0]?.geometry; if (g?.index) for (let i = 0, a = g.attributes.position; i < a.count; i += 2) { const x = a.getX(i), y = a.getY(i), z = a.getZ(i); rails.push(m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]) } }
+    const cells = new Map(), key = (x, y) => Math.round(x / 40) + ',' + Math.round(y / 40)
+    for (let i = 0; i < rails.length; i += 3) { const k = key(rails[i], rails[i + 1]); if (!cells.has(k)) cells.set(k, []); cells.get(k).push(i) }
+    const out = []
+    for (let i = 0; i < f.count; i++) { const o = i * 18, d = f.data; if (d[o + 13] > 2 || d[o + 16] || Math.hypot(d[o], d[o + 1]) > 1200) continue; let best = Infinity; for (const j of cells.get(key(d[o], d[o + 1])) ?? []) if (Math.hypot(rails[j] - d[o], rails[j + 1] - d[o + 1]) < 12) best = Math.min(best, Math.abs(rails[j + 2] - d[o + 2])); if (best < Infinity) out.push(best) }
+    out.sort((a, b) => a - b); return [out.length, out[out.length >> 1], out[Math.floor(out.length * 0.95)]]
+  })
+  check('trains stand on the rails', off[0] > 20 && off[1] < 0.15 && off[2] < 0.6, `${off[0]} cars, height off by ${off[1]?.toFixed(2)} m in the middle, ${off[2]?.toFixed(2)} m at worst`)
+  await p.locator('.board button', { hasText: 'IC' }).first().click()
+  await p.waitForSelector('.facts')
+  await p.locator('.search input').fill('landquart')
+  await p.waitForSelector('.hits li')
+  await p.keyboard.press('Enter')
+  await p.waitForFunction(() => { const w = window.world.where(); return Math.hypot(w.lon - 9.554, w.lat - 46.967) < 0.02 && [...window.world.tracks.values()].some((t) => t !== 'loading' && Math.hypot(t.at.lon - 9.554, t.at.lat - 46.967) < 0.1) }, null, { timeout: 30000 }).catch(() => {})
+  const there = await state()
+  check('search flies to the other end of the country', Math.hypot(there.lon - 9.554, there.lat - 46.967) < 0.02 && there.failed === 0, JSON.stringify(there))
+  await p.locator('.three').click()
+  await p.waitForFunction(() => document.querySelector('.world').hidden && !document.querySelector('.world canvas'), null, { timeout: 8000 }).catch(() => {})
+  check('the map returns', await p.evaluate(() => document.querySelector('.world').hidden && document.querySelectorAll('.map canvas').length > 0 && !document.querySelector('.world canvas')))
+  check('no errors in 3D', !p.problems.length, [...new Set(p.problems)].slice(0, 4).join(' | '))
+}
+
+const all = { journey, controls, touch, three }, wanted = process.argv.slice(2)
 await Promise.all(Object.keys(all).filter((k) => !wanted.length || wanted.includes(k)).map((k) => all[k]().catch((e) => check('run', false, e.message.slice(0, 300)))))
 await browser.close()
 process.exit(failed ? 1 : 0)

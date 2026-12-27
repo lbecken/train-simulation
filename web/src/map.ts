@@ -8,6 +8,7 @@ import { VehicleLayer } from './layer'
 import { colourOf } from './palette'
 import { latToY, lonToX, metresAt, xToLon, yToLat, type Hit } from './sim'
 import { baseStyle, ownLayers } from './style'
+import { Stream } from './stream'
 import * as s from './store'
 import { STRIDE, type Frame } from './worker'
 
@@ -18,10 +19,13 @@ const empty = { type: 'FeatureCollection' as const, features: [] }
 type Points = { type: 'FeatureCollection'; features: { type: 'Feature'; properties: { pack: number; station: number; uic: number; name: string; visits: number }; geometry: { type: 'Point'; coordinates: [number, number] } }[] }
 
 export let map: MapLibre
-const layer = new VehicleLayer(() => { layer.share = shareNow() })
+const layer: VehicleLayer = new VehicleLayer(() => { layer.share = stream.share() })
+const stream: Stream<Frame> = new Stream(() => s.run.clock, request, (f) => { layer.setFrame(f); map.triggerRepaint() }, 0.25, 3, 1)
 /** A flight to a new place is under way. */
 let gliding = false
-let next: Frame | null = null, asking = false, stale = true, routeFor = 0, seat = 0
+let routeFor = 0
+/** The 3D view is open: the map keeps its place but does nothing. */
+export const asleep = { value: false }
 export const tag = { element: null as HTMLElement | null }
 export const hover = { element: null as HTMLElement | null }
 
@@ -58,7 +62,7 @@ export async function startMap(container: HTMLElement, base: string, stations: H
   map.addLayer(layer, own.above[0]!.id)
   layer.dark = s.dark.value
   map.on('move', moved)
-  map.on('resize', () => { map.setPadding(padding()); stale = true })
+  map.on('resize', () => { map.setPadding(padding()); stream.stale = true })
   map.on('dragstart', () => { gliding = false })
   map.on('moveend', () => { gliding = false })
   map.on('dragstart', () => { s.follow.value = false })
@@ -69,11 +73,11 @@ export async function startMap(container: HTMLElement, base: string, stations: H
   let first = true
   effect(() => { const dark = s.dark.value; if (!first) void repaint(dark) })
   first = false
-  effect(() => { s.shown.value; s.clockState.value; s.busState.value; stale = true })
+  effect(() => { s.shown.value; s.clockState.value; s.busState.value; stream.stale = true })
   effect(() => {
     const v = s.vehicle.value, key = v?.key ?? 0
     if (key === routeFor) return
-    routeFor = key; stale = true
+    routeFor = key; stream.stale = true
     const source = map.getSource('route') as GeoJSONSource
     if (!v) return void source.setData(empty)
     void ask('route', key).then((lines) => {
@@ -93,57 +97,36 @@ async function repaint(dark: boolean) {
   s.vehicle.value = s.vehicle.value && { ...s.vehicle.value }
 }
 
-function shareNow() {
-  const f = layer.frame
-  if (!f || f.to <= f.from) return 0
-  return Math.min(1.5, Math.max(0, (s.run.clock.now() - f.from) / (f.to - f.from)))
-}
-
 let view = { x: 0, y: 0, wide: 1, zoom: 0 }
 /** The worker sends vehicles a little beyond the screen. Ask again once the view leaves that margin. */
 function moved() {
   const b = map.getBounds().getCenter(), z = map.getZoom()
-  if (Math.hypot(lonToX(b.lng) - view.x, latToY(b.lat) - view.y) > view.wide * 0.1 || z < view.zoom - 0.25 || z > view.zoom + 1 || z >= DETAIL !== view.zoom >= DETAIL) stale = true
+  if (Math.hypot(lonToX(b.lng) - view.x, latToY(b.lat) - view.y) > view.wide * 0.1 || z < view.zoom - 0.25 || z > view.zoom + 1 || z >= DETAIL !== view.zoom >= DETAIL) stream.stale = true
 }
 
 function request(from: number, span: number) {
-  const b = map.getBounds(), shown = s.shown.value, groups: boolean[] = []
-  for (const l of s.LAYERS) for (const g of l.groups) groups[g] = shown[l.id]
-  asking = true
-  stale = false
+  const b = map.getBounds()
   view = { x: lonToX(b.getCenter().lng), y: latToY(b.getCenter().lat), wide: lonToX(b.getEast()) - lonToX(b.getWest()), zoom: map.getZoom() }
-  const asked = seat
-  void ask('frame', { from, to: from + span, view: { west: lonToX(b.getWest()), east: lonToX(b.getEast()), north: latToY(b.getNorth()), south: latToY(b.getSouth()) }, detail: map.getZoom() >= DETAIL, groups, selected: s.vehicle.value?.key ?? -1 }).then((f) => {
-    asking = false
-    if (asked !== seat) return
-    s.tally.value = Array.from(f.tally)
-    if (layer.frame && f.from > s.run.clock.now()) next = f
-    else { layer.setFrame(f); next = null }
-    map.triggerRepaint()
-  }, () => { asking = false })
+  return ask('frame', { from, to: from + span, view: { west: lonToX(b.getWest()), east: lonToX(b.getEast()), north: latToY(b.getNorth()), south: latToY(b.getSouth()) }, detail: map.getZoom() >= DETAIL, groups: visibleGroups(), selected: s.vehicle.value?.key ?? -1 }).then((f) => { s.tally.value = Array.from(f.tally); return f })
+}
+export function visibleGroups() {
+  const groups: boolean[] = []
+  for (const l of s.LAYERS) for (const g of l.groups) groups[g] = s.shown.value[l.id]
+  return groups
 }
 /** Call after the clock was moved, so that no picture of the old time is shown. */
-export function clockMoved() { seat++; next = null; asking = false; stale = true }
+export const clockMoved = () => stream.reset()
 
-let drawn = 0, ticked = 0, pace = 16
+let drawn = 0
 function tick(real: number) {
   requestAnimationFrame(tick)
-  // slow devices get movement computed further ahead, so that it never runs out between two pictures
-  const gap = real - ticked
-  ticked = real
-  if (gap < 1000) pace = Math.max(gap, pace + (gap - pace) * 0.1) // longer gaps mean the page was hidden
-  const clock = s.run.clock, now = clock.now(), f = layer.frame
-  if (next && now >= next.from) { layer.setFrame(next); next = null }
-  const still = clock.paused && !clock.live, span = still ? 0 : clock.speed * Math.max(0.25, (pace * 3) / 1000, 1 / clock.speed)
-  if (!asking) {
-    if (stale || !f || now < f.from - 0.5 || (!still && now > f.to + span)) { next = null; request(now, span) }
-    else if (!still && !next && now > f.from + (f.to - f.from) * 0.2) request(f.to, span)
-  }
+  if (asleep.value) return
+  const clock = s.run.clock, still = stream.tick(real)
   const chosen = s.vehicle.value ? spot(s.vehicle.value.key) : null
   if (chosen && s.follow.value && !gliding && !map.isZooming()) map.jumpTo({ center: [xToLon(chosen.x), yToLat(chosen.y)] })
   if (tag.element) {
     tag.element.hidden = !chosen
-    if (chosen) { const p = map.project([xToLon(chosen.x), yToLat(chosen.y)]); tag.element.style.transform = `translate(${p.x.toFixed(1)}px,${p.y.toFixed(1)}px)` }
+    if (chosen) { const p = map.project([xToLon(chosen.x), yToLat(chosen.y)]); tag.element.style.transform = `translate(${p.x.toFixed(1)}px,${p.y.toFixed(1)}px)`; tag.element.dataset.clock = clock.now().toFixed(3) }
   }
   // Seen from far away vehicles move slowly, so a lower frame rate looks the same and saves power.
   const speed = still ? 0 : (40 * clock.speed * 512 * 2 ** map.getZoom()) / 27.3e6
@@ -158,14 +141,14 @@ function spot(key: number) {
   if (i < 0) return null
   let j = i
   while (j + 1 < f.count && f.keys[j + 1] === key) j++
-  return at(f, (i + j) >> 1, shareNow())
+  return at(f, (i + j) >> 1, stream.share())
 }
 const at = (f: Frame, i: number, share: number) => { const o = i * STRIDE, d = f.data; return { x: f.x + d[o]! + (d[o + 2]! - d[o]!) * share, y: f.y + d[o + 1]! + (d[o + 3]! - d[o + 1]!) * share } }
 
 function nearest(px: number, py: number, reach: number) {
   const f = layer.frame
   if (!f) return null
-  const p = map.unproject([px, py]), x = lonToX(p.lng), y = latToY(p.lat), size = 1 / (512 * 2 ** map.getZoom()), share = shareNow()
+  const p = map.unproject([px, py]), x = lonToX(p.lng), y = latToY(p.lat), size = 1 / (512 * 2 ** map.getZoom()), share = stream.share()
   let best = -1, least = reach
   for (let i = 0; i < f.count; i++) {
     const q = at(f, i, share), half = (f.data[i * STRIDE + 6]! / metresAt(y) / size) * 0.4, d = Math.max(0, Math.hypot(q.x - x, q.y - y) / size - Math.min(half, 60) * (map.getZoom() >= DETAIL ? 1 : 0))
@@ -186,17 +169,22 @@ async function pick(px: number, py: number) {
 }
 
 let pointed = 0, busy = false
-function hide() { pointed = 0; if (hover.element) hover.element.hidden = true; map.getCanvas().style.cursor = '' }
-async function point(px: number, py: number) {
+export function hide() { pointed = 0; if (hover.element) hover.element.hidden = true; map.getCanvas().style.cursor = '' }
+function point(px: number, py: number) {
   if (busy || map.isMoving()) return
   const v = nearest(px, py, 10)
   map.getCanvas().style.cursor = v || stationAt(px, py) ? 'pointer' : ''
-  if (!v || !hover.element || v.key === s.vehicle.value?.key) { pointed = 0; if (hover.element) hover.element.hidden = true; return }
+  void label(v?.key ?? 0, px, py)
+}
+/** Names the vehicle under the pointer. */
+export async function label(key: number, px: number, py: number) {
+  if (busy) return
+  if (!key || !hover.element || key === s.vehicle.value?.key) { pointed = 0; if (hover.element) hover.element.hidden = true; return }
   hover.element.style.transform = `translate(${px + 14}px,${py + 14}px)`
-  if (v.key === pointed) return
-  pointed = v.key; busy = true
-  const info = await ask('vehicle', v.key, s.run.clock.now()).finally(() => { busy = false })
-  if (pointed !== v.key) return
+  if (key === pointed) return
+  pointed = key; busy = true
+  const info = await ask('vehicle', key, s.run.clock.now()).finally(() => { busy = false })
+  if (pointed !== key) return
   hover.element.hidden = false
   hover.element.replaceChildren(Object.assign(document.createElement('b'), { textContent: info.line || info.cat }), ` ${info.to}`)
 }

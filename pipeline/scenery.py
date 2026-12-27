@@ -27,10 +27,13 @@ POINT = np.dtype([("x", "<f8"), ("y", "<f8"), ("z", "<f4"), ("kind", "<i4")])
 
 
 def split(p, tile):
-    """Cuts a line where it changes tile; both pieces keep the point beyond the cut."""
+    """Cuts a line where it changes tile, halfway between two points, so that curves stay smooth across the cut."""
     cut = np.flatnonzero(np.any(tile[1:] != tile[:-1], axis=1)) + 1
-    for a, b in zip([0, *cut], [*cut, len(p)]):
-        yield tuple(tile[a]), p[a:min(b + 1, len(p))]
+    half = p[cut - 1].copy()
+    for name in ("x", "y", "z"):
+        half[name] = (p[name][cut - 1] + p[name][cut]) / 2
+    for i, (a, b) in enumerate(zip([0, *cut], [*cut, len(p)])):
+        yield tuple(tile[a]), np.concatenate([half[i - 1:i] if i else p[:0], p[a:b], half[i:i + 1]])
 
 
 def tile_of(lon, lat):

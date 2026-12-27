@@ -172,7 +172,7 @@ struct Cand { uint32_t e; float off, snap; };
 struct ModeCfg { int net; float rad[4]; int k; float vmax, maxturn, reverse, tolLat, tolLon, acc, lat; float cls[6]; };
 //                          net   search radii (m)        k  m/s turn  rev  tolerances acc  lateral  rail tram subw funi road ferry
 static const ModeCfg CFG[MODES] = {
-    /*TRAIN*/ {RAIL, {40, 120, 350, 900}, 8, 70, 1.0f, 150, .5f, 12, .5f, .8f, {1, 1.5f, 1.5f, 4, 0, 0}},
+    /*TRAIN*/ {RAIL, {40, 120, 350, 900}, 8, 70, 1.0f, 150, .3f, 12, .5f, .8f, {1, 1.5f, 1.5f, 4, 0, 0}},
     /*TRAM*/ {RAIL, {30, 80, 200, 500}, 6, 28, 1.7f, 150, .6f, 8, .9f, 1.f, {1.4f, 1, 1, 6, 0, 0}},
     /*BUS*/ {ROAD, {25, 60, 150, 500}, 4, 28, 9, 45, 1.6f, 9, 1.f, 1.6f, {0, 0, 0, 0, 1, 0}},
     /*BOAT*/ {WATER, {150, 400, 900, 1500}, 5, 6.1f, 9, 60, 6, 20, .15f, 9, {0, 0, 0, 0, 0, 1}},

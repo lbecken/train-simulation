@@ -2,9 +2,10 @@
 import { effect } from '@preact/signals'
 import { Clock, DAY, dayOf, sunHeight } from './clock'
 import { ask, onProgress } from './engine'
-import { actions, addHalts, clockMoved, goTo, startMap } from './map'
+import { actions, addHalts, startMap } from './map'
 import type { Hit } from './sim'
 import * as s from './store'
+import { clockMoved, enter3d, goTo, useStations } from './view'
 
 const BASE = import.meta.env.BASE_URL
 let stations: Hit[] = []
@@ -15,6 +16,7 @@ export async function start(container: HTMLElement) {
     const main = await ask('load', 0, new URL(BASE, location.href).href)
     if (!main) return
     stations = main.stations
+    useStations(stations, main.trains)
     s.run.clock = new Clock(main.meta.start, main.meta.days)
     s.busiest.value = [...stations].sort((a, b) => b.visits - a.visits).slice(0, 12)
     const wish = readLink()
@@ -27,17 +29,18 @@ export async function start(container: HTMLElement) {
     actions.vehicle = (key) => void openVehicle(key, false)
     connect()
     void loadBuses()
+    if (wish.three) void enter3d(wish.look?.length === 5 && wish.look.every(Number.isFinite) ? wish.look : undefined)
   } catch (error) {
     console.error(error)
     s.failed.value = true
   }
 }
 
-/** Links may carry a moment and a station, e.g. ?at=2027-01-12T10:28&station=8507000 */
+/** Links may carry a moment, a station and the view, e.g. ?at=2027-01-12T10:28&station=8507000&view=3d, and a camera: &look=lon,lat,distance,bearing,tilt */
 function readLink() {
   const q = new URLSearchParams(location.search), at = q.get('at'), uic = Number(q.get('station')), clock = s.run.clock
   if (at) { const t = Date.parse(at + (at.length === 16 ? ':00Z' : 'Z')); if (Number.isFinite(t)) clock.jump((t - clock.origin) / 1000) }
-  return { station: uic ? stations.find((h) => h.uic === uic) : undefined }
+  return { station: uic ? stations.find((h) => h.uic === uic) : undefined, three: q.get('view') === '3d', look: q.get('look')?.split(',').map(Number) }
 }
 
 export async function loadBuses() {

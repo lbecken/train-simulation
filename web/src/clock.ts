@@ -43,14 +43,18 @@ export class Clock {
 export const dayOf = (s: number) => Math.floor(s / DAY)
 export const clockText = (minutes: number) => { const m = ((Math.floor(minutes) % 1440) + 1440) % 1440; return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}` }
 
-/** Height of the sun over Switzerland in degrees. Good to about half a degree, enough for day and night. */
-export function sunHeight(localMs: number, lat = 46.8, lon = 8.2) {
+/** Where the sun stands over Switzerland, in degrees: height above the horizon, and direction clockwise from north.
+ *  Good to about half a degree, enough for light and shadows. */
+export function sunPosition(localMs: number, lat = 46.8, lon = 8.2) {
   const d = new Date(localMs), day = (Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - Date.UTC(d.getUTCFullYear(), 0, 0)) / 864e5
   const summer = isSummerTime(d) ? 2 : 1, hour = d.getUTCHours() + d.getUTCMinutes() / 60 - summer
   const b = (2 * Math.PI * (day - 81)) / 364, eq = 9.87 * Math.sin(2 * b) - 7.53 * Math.cos(b) - 1.5 * Math.sin(b)
   const decl = (23.45 * Math.PI) / 180 * Math.sin(b), angle = ((hour + lon / 15 + eq / 60 - 12) * 15 * Math.PI) / 180, f = (lat * Math.PI) / 180
-  return (Math.asin(Math.sin(f) * Math.sin(decl) + Math.cos(f) * Math.cos(decl) * Math.cos(angle)) * 180) / Math.PI
+  const height = Math.asin(Math.sin(f) * Math.sin(decl) + Math.cos(f) * Math.cos(decl) * Math.cos(angle))
+  const direction = Math.atan2(-Math.sin(angle) * Math.cos(decl), Math.sin(decl) * Math.cos(f) - Math.cos(decl) * Math.sin(f) * Math.cos(angle))
+  return { height: (height * 180) / Math.PI, direction: ((direction * 180) / Math.PI + 360) % 360 }
 }
+export const sunHeight = (localMs: number) => sunPosition(localMs).height
 
 function isSummerTime(d: Date) {
   const last = (month: number) => { const x = new Date(Date.UTC(d.getUTCFullYear(), month + 1, 0)); return Date.UTC(d.getUTCFullYear(), month, x.getUTCDate() - x.getUTCDay(), 2) }

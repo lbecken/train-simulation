@@ -1,6 +1,9 @@
 // Runs the simulation away from the page, so the map stays smooth.
 import { fetchPacked } from './data'
 import { DAY, dayOf } from './clock'
+import { Land } from './world/land'
+import { Rails, type TrackTile } from './world/rails'
+import { ropes, scene, type SceneFrame, type SceneRequest } from './world/scene'
 import { Fleet, GROUPS, keyPack, Mode, type BoardRow, type Vehicle } from './sim'
 
 export interface View { west: number; east: number; north: number; south: number }
@@ -49,6 +52,9 @@ function frame(q: FrameRequest): Frame {
   return { from: q.from, to: q.to, x: x0, y: y0, data: space.slice(0, n * STRIDE), keys: names.slice(0, n), count: n, tally }
 }
 
+const land = new Land()
+let rails: Rails | undefined, relief: Promise<void> | undefined
+
 const at = (time: number): [number, number] => [dayOf(time), time - dayOf(time) * DAY]
 const isRail = (m: number) => m === Mode.Train
 
@@ -84,6 +90,21 @@ const calls = {
   route: (key: number) => fleets[keyPack(key)]!.route(key),
   curve: (day: number) => fleets[0]!.curve(day, (g) => g <= 4),
   place: (key: number, station: number) => fleets[keyPack(key)]!.hit(station),
+  /** Everything the 3D view needs before the first picture. */
+  async enter(base: string, lon: number, lat: number) {
+    rails ??= new Rails(base, land)
+    relief ??= fetchPacked(`${base}data/relief.sns`).then(({ get }) => fleets[0]!.raise(get))
+    const [height] = await Promise.all([land.settle(lon, lat), relief])
+    return height || 0
+  },
+  around: (lon: number, lat: number, reach: number) => rails!.around(lon, lat, reach),
+  tracks: (key: string) => rails!.tile(key),
+  forget: (key: string) => rails!.forget(key),
+  ground: (lon: number, lat: number) => land.at(lon, lat, true),
+  /** Heights of many places at once: lon, lat pairs. */
+  heights: async (places: Float64Array) => { if (places.length) await land.settle(places[0]!, places[1]!); return Float32Array.from({ length: places.length / 2 }, (_, i) => land.at(places[2 * i]!, places[2 * i + 1]!)) },
+  scene: (q: SceneRequest) => scene(q, fleets, rails!, land),
+  ropes: (q: Pick<SceneRequest, 'origin' | 'centre' | 'reach'>) => ropes(q, fleets, land),
   search(query: string, limit: number) {
     const rail = fleets[0]?.search(query, limit) ?? [], rest = fleets[1]?.search(query, limit) ?? []
     return [...rail, ...rest].slice(0, limit)
@@ -91,10 +112,16 @@ const calls = {
 }
 export type Calls = typeof calls
 
+function buffers(name: keyof Calls, value: unknown): ArrayBuffer[] {
+  if (name === 'frame' || name === 'scene') { const f = value as Frame | SceneFrame; return [f.data.buffer as ArrayBuffer, f.keys.buffer as ArrayBuffer] }
+  if (name === 'tracks') { const t = value as TrackTile; return [...[t.bed, t.rails, t.concrete, t.platforms].flatMap((m) => [m.position, m.normal, m.index, ...(m.uv ? [m.uv] : [])]), t.masts, t.wires].map((a) => a.buffer as ArrayBuffer) }
+  return []
+}
+
 addEventListener('message', async (e: MessageEvent<{ id: number; name: keyof Calls; args: never[] }>) => {
   const { id, name, args } = e.data
   try {
     const value = await (calls[name] as (...a: never[]) => unknown)(...args)
-    postMessage({ id, value }, name === 'frame' ? { transfer: [(value as Frame).data.buffer, (value as Frame).keys.buffer] } : undefined)
+    postMessage({ id, value }, { transfer: buffers(name, value) })
   } catch (error) { postMessage({ id, error: String(error) }) }
 })
