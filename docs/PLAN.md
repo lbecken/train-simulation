@@ -172,7 +172,7 @@ Each phase ends with something you can open and use.
 | 3D speed on ordinary laptops and phones is unknown, and building data is heavy | The picture gets simpler by itself when it is slow; measure on real devices |
 | Tunnels: terrain has no holes, and official heights inside long tunnels are wrong | Trains in tunnels shine through the ground; height profiles entered by hand for the long base tunnels |
 | Formation data covers SBB only | The usual train type per line for the other operators, in `stock.ts` |
-| Some train shapes and colours are from general knowledge | FLIRT, KISS, MIKA, Giruno, Capricorn and the Berner Oberland train follow the maker's data sheets; correct the others when better drawings are found |
+| Some train shapes and colours are from general knowledge | FLIRT, KISS, MIKA, Giruno, Capricorn and the Berner Oberland train follow the maker's data sheets; correct the others when better drawings are found. The small narrow-gauge railways share one common body in their own colours |
 | Broken or late timetable export | Validate, keep the last good version |
 
 ## Legal

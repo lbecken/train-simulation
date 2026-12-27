@@ -36,16 +36,18 @@ describe('trains of the 3D view', () => {
       const g = build(d.plan, d.livery, fine), p = g.attributes.position!, n = g.attributes.normal!, top = Math.max(...d.plan.outline.map((x) => x[1]))
       g.computeBoundingBox()
       const { min, max } = g.boundingBox!, name = `${d.livery.colours.body} ${d.plan.length} m`
-      expect([...p.array].every(Number.isFinite), name).toBe(true)
+      expect(p.array.every(Number.isFinite), name).toBe(true)
       expect(max.x, name).toBeLessThan(d.plan.length / 2 + 0.6); expect(min.x, name).toBeGreaterThan(-d.plan.length / 2 - 2) // half of a shared bogie
       if (d.plan.bogies.some((b) => !b.other)) expect(Math.abs(min.z), name).toBeLessThan(0.02)
       expect(max.y, name).toBeLessThan(1.78); expect(max.y + min.y, name).toBeCloseTo(0, 1)
       expect(max.z, name).toBeLessThan(d.plan.pantographs?.length ? 5.5 : top + 0.5)
-      for (let i = 0; i < n.count; i += 7) expect(Math.hypot(n.getX(i), n.getY(i), n.getZ(i))).toBeCloseTo(1, 1)
+      let bent = 0
+      for (let i = 0; i < n.count; i++) bent = Math.max(bent, Math.abs(Math.hypot(n.getX(i), n.getY(i), n.getZ(i)) - 1))
+      expect(bent, name).toBeLessThan(0.05)
       expect(p.count / 3, name).toBeLessThan(fine ? 14000 : 4000)
       all += p.count / 3
       g.dispose()
     }
     console.log(fine ? 'near' : 'far', DESIGNS.length, 'designs,', Math.round(all / DESIGNS.length), 'triangles on average')
-  })
+  }, 30000) // builds every train there is: seconds of real work on a slow machine
 })
