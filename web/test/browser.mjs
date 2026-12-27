@@ -67,10 +67,13 @@ async function journey() {
   })
   check('only the next stop is named on the line', metro.next.length === 1 && metro.next[0] === metro.panel && metro.dots >= 4, `${metro.next}, ${metro.dots} dots in view`)
   check('tram and metro stops stay when the buses arrive', ['Lausanne, Bessières', 'Lausanne, Ours'].some((n) => metro.halts.includes(n)), `${metro.halts.length} stops in view`)
-  let told = 0
-  for (const d of metro.free) { await p.mouse.move(d.x, d.y); await p.waitForTimeout(150); if ((await p.locator('.hovertag').textContent()) === d.name) told++ }
-  // a vehicle standing on a dot may answer instead
-  check('a dot tells its name', metro.free.length > 2 && told >= metro.free.length * 0.6, `${told} of ${metro.free.length}`)
+  // where a vehicle stands on the dot, the vehicle answers instead
+  const said = []
+  for (const d of metro.free) {
+    await p.mouse.move(d.x, d.y)
+    said.push(await p.waitForFunction((name) => { const h = document.querySelector('.hovertag'); return !h.hidden && (h.textContent === name ? 'stop' : h.querySelector('b') ? 'vehicle' : false) }, d.name, { timeout: 2000 }).then((h) => h.jsonValue(), () => 'nothing'))
+  }
+  check('every dot tells its name', said.length > 2 && !said.includes('nothing') && said.includes('stop'), said.join(' '))
   await p.keyboard.press('Escape')
   check('no errors during the journey', !p.problems.length, p.problems.join(' | '))
 }

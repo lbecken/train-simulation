@@ -190,7 +190,12 @@ function nearest(px: number, py: number, reach: number) {
   return best < 0 ? null : { key: f.keys[best]!, distance: least }
 }
 
-const stationAt = (px: number, py: number): MapGeoJSONFeature | undefined => map.queryRenderedFeatures([[px - 5, py - 5], [px + 5, py + 5]], { layers: ['next-name', 'next-dot', 'call-dot', 'station-name', 'station-dot', 'halt-name', 'halt-dot'] })[0]
+const STOPS = ['next-dot', 'call-dot', 'next-name', 'station-name', 'station-dot', 'halt-name', 'halt-dot']
+/** The stop under the pointer. Those of the selected line win, also where the name of another station covers them. */
+const stationAt = (px: number, py: number): MapGeoJSONFeature | undefined => {
+  const found = map.queryRenderedFeatures([[px - 5, py - 5], [px + 5, py + 5]], { layers: STOPS }), first = found.find((f) => f.layer.id === 'next-dot' || f.layer.id === 'call-dot')
+  return first ?? found[0]
+}
 
 export const actions = { station: (_h: Hit) => {}, vehicle: (_key: number) => {}, none: () => {} }
 async function pick(px: number, py: number) {
@@ -208,7 +213,7 @@ function point(px: number, py: number) {
   const v = nearest(px, py, 10), f = stationAt(px, py)
   map.getCanvas().style.cursor = v || f ? 'pointer' : ''
   // a dot tells its name where none is written
-  if (f?.layer.id.endsWith('-dot') && f.layer.id !== 'next-dot' && (!v || v.distance >= 5) && hover.element) {
+  if (f?.layer.id.endsWith('-dot') && f.layer.id !== 'next-dot' && (!v || v.distance >= 5 || v.key === s.vehicle.value?.key) && hover.element) {
     pointed = 0
     hover.element.style.transform = `translate(${px + 14}px,${py + 14}px)`
     hover.element.hidden = false
