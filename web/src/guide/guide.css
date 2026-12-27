@@ -1,0 +1,38 @@
+.guide { display: flex; flex-direction: column; flex: 1; min-height: 0 }
+.guide .head h2:focus { outline: none }
+.guide .lead { margin: 10px 0 18px; max-width: 38ch; font-size: 16px; line-height: 1.45 }
+.guide .page { padding-bottom: 28px }
+.body { margin-top: 12px; max-width: 58ch; line-height: 1.5 } .guide .small { margin-top: 14px }
+.topics section { margin-bottom: 22px } .topics h3 { color: var(--muted); font-weight: 500; padding-bottom: 6px; border-bottom: 1px solid var(--line); margin: 0 }
+.topics li button, .nextpage { display: flex; align-items: center; justify-content: space-between; width: calc(100% + 48px); margin: 0 -24px; padding: 9px 24px; color: var(--muted); font-size: 13px } .topics li button { box-shadow: inset 0 -1px var(--soft) } .topics li button:hover, .nextpage:hover { background: var(--press) }
+.topics b { display: block; color: var(--ink); font-size: 15px; font-weight: 600 } .topics .icon, .nextpage .icon { flex: none; color: var(--muted) }
+.nextpage { margin-top: 22px; padding: 12px 24px; border-top: 1px solid var(--line); color: var(--ink); font-size: 15px; font-weight: 600 } .nextpage small { display: block; color: var(--muted); font-size: 12px; font-weight: 400 }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0 -24px; padding: 14px 24px 20px; border-top: 1px solid var(--line) } .show { min-height: 40px; height: auto; padding: 8px 16px; text-align: left } .show .icon { flex: none; width: 13px; height: 13px } .actions .wide:not(.show) { height: 40px }
+
+.howto div { padding: 11px 0; border-top: 1px solid var(--soft) } .howto dt { font-weight: 600 } .howto dd { margin: 2px 0 0; color: var(--muted); line-height: 1.5 }
+.kinds li { display: grid; grid-template-columns: 54px 1fr; align-items: start; padding: 11px 0; border-top: 1px solid var(--soft) } .kinds .line { justify-self: start; margin-top: 1px } .kinds p { line-height: 1.5 } .kinds small { display: block; color: var(--muted); font-size: 12.5px }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px } .chips button { padding: 5px 11px; border: 1px solid var(--line); border-radius: 4px; font-size: 13px } .chips button:hover { background: var(--press) } .chips [aria-pressed=true] { background: var(--ink); border-color: var(--ink); color: var(--panel); font-weight: 600 }
+
+.plot { margin: 4px 0 0; max-width: 460px } .plot figcaption { color: var(--muted); font-size: 12.5px; line-height: 1.4; margin: 0 0 10px; text-wrap: pretty }
+.plot svg { display: block; width: 100%; height: auto; touch-action: pan-y; overflow: visible } .plot svg:focus-visible { outline-offset: 3px; border-radius: 2px }
+.plot text { font: 11px "Inter Variable"; fill: var(--muted) } .plot .name { font-size: 12.5px; font-weight: 500; fill: var(--ink) } .plot .value { font-size: 12.5px; font-weight: 650; fill: var(--ink) } .plot .halo { paint-order: stroke; stroke: var(--panel); stroke-width: 4px; stroke-linejoin: round }
+.plot .figure { font-size: 22px; font-weight: 600; fill: var(--ink); letter-spacing: -.02em } .plot .huge { font-size: 46px; font-weight: 600; fill: var(--ink); letter-spacing: -.03em }
+.calm { fill: var(--earlier) } .loud { fill: var(--red) } .stroke { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round } .stroke.calm { stroke: var(--earlier) } .stroke.loud { stroke: var(--red) } .stroke.thick { stroke-width: 3.5 } .dim { opacity: .38 }
+.rule { fill: none; stroke: var(--line) } .grid { fill: none; stroke: var(--soft) } .tick { stroke: var(--off) } .now { stroke: var(--ink); stroke-width: 1.25; fill: none } .band { fill: var(--press) } .ground { fill: var(--press); stroke: var(--line); stroke-linejoin: round }
+.stop { fill: var(--ink); stroke: var(--panel); stroke-width: 2 } .meet { fill: var(--ink); stroke: var(--panel); stroke-width: 2 } .dot-calm { fill: var(--earlier); stroke: var(--panel); stroke-width: 2 }
+.readout { min-height: 1.4em; margin-top: 8px; font-size: 13px; font-weight: 500; line-height: 1.4 } .lane { font-size: 12px; font-weight: 600; margin: 0 }
+.key { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12.5px; margin-bottom: 10px } .key li { display: flex; align-items: center; gap: 7px } .key i { width: 10px; height: 10px; border-radius: 2px } .key .calm, .key .line-calm { background: var(--earlier) } .key .loud, .key .line-loud { background: var(--red) } .key .line-calm, .key .line-loud { width: 16px; height: 2px; border-radius: 1px }
+.gantt li { display: grid; grid-template-columns: 46px 104px 1fr 40px; align-items: center; height: 25px } .gantt .line { justify-self: start; min-width: 40px; padding: 1px 4px; font-size: 11.5px } .gantt .goes { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; padding-right: 8px } .gantt time { text-align: right; font-weight: 600; font-size: 12.5px }
+.lane-bar { position: relative; height: 100%; background: linear-gradient(90deg, var(--soft) 1px, transparent 1px) 0 0 / 40% 100% } .lane-bar i { position: absolute; top: 8px; bottom: 8px; min-width: 4px; border-radius: 0 4px 4px 0 } .lane-bar em { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--ink) } .scale b { position: absolute; top: 5px; font: 400 11px "Inter Variable"; color: var(--muted); transform: translateX(-50%) } .scale b:first-child { transform: none }
+h3.more { margin: 26px 0 8px; font-size: 15px }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 28px } .hundred strong { display: block; font: 600 26px/1.2 "Inter Variable"; letter-spacing: -.02em; margin-bottom: 8px } .hundred p { margin-top: 10px; font-size: 12.5px; line-height: 1.4; color: var(--muted) }
+.handover { margin-top: 14px } .handover h3 { font-size: 12.5px; color: var(--muted); font-weight: 500; margin: 10px 0 2px } .handover li { display: grid; grid-template-columns: 50px 54px 1fr; align-items: baseline; padding: 4px 0 } .handover li time { font-weight: 600 } .handover li i { font-style: normal; color: var(--muted) } .handover .line { justify-self: start; min-width: 40px; padding: 1px 4px }
+.ring { display: flex; justify-content: center } .ring svg { width: 240px } .track-ring { fill: none; stroke: var(--soft); stroke-width: 6 } .run-ring { fill: none; stroke: var(--off); stroke-width: 6 } .runner { fill: var(--red); stroke: var(--panel); stroke-width: 2.5; transition: r .12s }
+.years li { display: grid; grid-template-columns: 54px 1fr; padding: 0 0 15px; position: relative; line-height: 1.5 } .years b { font-weight: 600 } .years p { padding-left: 16px; border-left: 2px solid var(--line); margin-bottom: -15px; padding-bottom: 15px } .years li:last-child p { margin: 0; padding-bottom: 0 }
+.figures { width: 100%; border-collapse: collapse; font-size: 14px } .figures th { text-align: left; font-weight: 400 } .figures td, .figures thead th { text-align: right } .figures thead th { color: var(--muted); font-size: 12.5px; padding-bottom: 5px } .figures tbody tr, .figures tfoot tr { border-top: 1px solid var(--soft) } .figures tfoot tr { border-color: var(--off) } .figures :is(tbody, tfoot) :is(th, td) { padding: 8px 0 } .figures tfoot :is(th, td) { font-weight: 600 } .figures i { display: inline-block; width: 10px; height: 10px; border-radius: 5px; margin-right: 10px }
+.guide .notice { margin: 18px 0 0; line-height: 1.5 }
+
+@media (max-width: 899px) {
+  .topics li button, .nextpage { width: calc(100% + 32px); margin-left: -16px; margin-right: -16px; padding-left: 16px; padding-right: 16px } .actions { margin: 0 -16px; padding: 10px 16px } .topics li button { min-height: 48px } .chips button { padding: 9px 13px }
+  .plot { margin-left: auto; margin-right: auto }
+}

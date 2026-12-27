@@ -5,14 +5,14 @@
  "packs": {
   "main": {
    "services": 252854,
-   "patterns": 21897,
+   "patterns": 22043,
    "stations": 3427,
    "stops": 6539,
-   "paths": 17799,
-   "vertices": 2249418,
+   "paths": 17917,
+   "vertices": 2379488,
    "repaired": 5,
    "exactSeconds": 13317,
-   "bytes": 5817956
+   "bytes": 5955545
   },
   "bus": {
    "services": 971100,
@@ -27,13 +27,13 @@
   }
  },
  "network": {
-  "lines": 33068,
-  "vertices": 133782,
-  "bytes": 449639
+  "lines": 33091,
+  "vertices": 133839,
+  "bytes": 449837
  },
  "quality": {
   "train": {
-   "hops": 211601,
+   "hops": 212075,
    "matched": 99.48,
    "straight": 0.17,
    "none": 0.35,

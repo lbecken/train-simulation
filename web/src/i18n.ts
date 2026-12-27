@@ -14,6 +14,7 @@ const en = {
   theme: 'Light or dark', themes: { auto: 'Follows the sun', light: 'Light', dark: 'Dark' }, language: 'Language', layers: 'Vehicles',
   kmh: 'km/h, calculated', nextStop: 'next stop', atStop: 'at', arrived: 'arrived at', starts: 'starts from', toGo: 'km to next stop', service: 'No.', planned: 'Usual planned formation', typical: 'Formation not published',
   coaches: { L: 'locomotive', '1': 'first class', '2': 'second class', X: 'first and second class', R: 'restaurant', F: 'family coach', S: 'sleeping car', C: 'couchette', M: 'class of each car not published' } as Record<string, string>,
+  guide: 'Guide', guideHint: 'The heartbeat of the timetable, trains that always meet, buses that wait, and more.', backToGuide: 'Back to the guide',
   outside: 'This date is outside the timetable, so the nearest day is shown.', offMap: 'Currently outside the mapped area',
 }
 export type Texts = typeof en
@@ -29,6 +30,7 @@ const de: Texts = {
   theme: 'Hell oder dunkel', themes: { auto: 'Nach Sonnenstand', light: 'Hell', dark: 'Dunkel' }, language: 'Sprache', layers: 'Fahrzeuge',
   kmh: 'km/h, berechnet', nextStop: 'nächster Halt', atStop: 'in', arrived: 'angekommen in', starts: 'ab', toGo: 'km bis zum nächsten Halt', service: 'Nr.', planned: 'Übliche geplante Formation', typical: 'Formation nicht veröffentlicht',
   coaches: { L: 'Lokomotive', '1': '1. Klasse', '2': '2. Klasse', X: '1. und 2. Klasse', R: 'Restaurant', F: 'Familienwagen', S: 'Schlafwagen', C: 'Liegewagen', M: 'Klasse der Wagen nicht veröffentlicht' },
+  guide: 'Guide', guideHint: 'Der Herzschlag des Fahrplans, Züge, die sich immer treffen, Busse, die warten, und mehr.', backToGuide: 'Zurück zum Guide',
   outside: 'Dieses Datum liegt ausserhalb des Fahrplans. Gezeigt wird der nächstgelegene Tag.', offMap: 'Zurzeit ausserhalb der Karte',
 }
 
@@ -43,6 +45,7 @@ const fr: Texts = {
   theme: 'Clair ou sombre', themes: { auto: 'Selon le soleil', light: 'Clair', dark: 'Sombre' }, language: 'Langue', layers: 'Véhicules',
   kmh: 'km/h, calculé', nextStop: 'prochain arrêt', atStop: 'à', arrived: 'arrivé à', starts: 'au départ de', toGo: 'km jusqu’au prochain arrêt', service: 'N°', planned: 'Composition habituelle prévue', typical: 'Composition non publiée',
   coaches: { L: 'locomotive', '1': '1re classe', '2': '2e classe', X: '1re et 2e classe', R: 'restaurant', F: 'voiture familles', S: 'voiture-lits', C: 'voiture-couchettes', M: 'classe des voitures non publiée' },
+  guide: 'Guide', guideHint: 'Le battement de cœur de l’horaire, les trains qui se croisent toujours, les bus qui attendent, et plus.', backToGuide: 'Retour au guide',
   outside: 'Cette date est hors de l’horaire. Le jour le plus proche est affiché.', offMap: 'Actuellement hors de la carte',
 }
 
@@ -57,6 +60,7 @@ const it: Texts = {
   theme: 'Chiaro o scuro', themes: { auto: 'Secondo il sole', light: 'Chiaro', dark: 'Scuro' }, language: 'Lingua', layers: 'Veicoli',
   kmh: 'km/h, calcolati', nextStop: 'prossima fermata', atStop: 'a', arrived: 'arrivato a', starts: 'in partenza da', toGo: 'km alla prossima fermata', service: 'N.', planned: 'Composizione abituale prevista', typical: 'Composizione non pubblicata',
   coaches: { L: 'locomotiva', '1': '1a classe', '2': '2a classe', X: '1a e 2a classe', R: 'ristorante', F: 'carrozza famiglia', S: 'vagone letto', C: 'carrozza cuccette', M: 'classe delle carrozze non pubblicata' },
+  guide: 'Guida', guideHint: 'Il battito dell’orario, treni che si incontrano sempre, autobus che aspettano, e altro.', backToGuide: 'Torna alla guida',
   outside: 'Questa data è fuori dall’orario. Viene mostrato il giorno più vicino.', offMap: 'Attualmente fuori dalla carta',
 }
 

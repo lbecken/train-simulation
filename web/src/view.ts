@@ -48,6 +48,10 @@ export function goTo(p: { x: number; y: number }, zoom: number) {
   if (world) void world.goTo({ lon: xToLon(p.x), lat: yToLat(p.y) }, Math.min(900, distanceAt(zoom, yToLat(p.y))))
   else flat.goTo(p, zoom)
 }
+/** An example of the guide on the map, whatever was open before. */
+export function showOnMap(p: { x: number; y: number } | null, zoom = 0) { leave3d(); if (p) flat.show(p, zoom); else flat.showCountry() }
+/** The same in 3D: longitude, latitude, distance, bearing, tilt. */
+export async function showIn3d(look: number[]) { leave3d(); await enter3d(look) }
 export const zoomBy = (d: number) => { if (world) world.zoomBy(d); else flat.zoomBy(d) }
 export const showCountry = () => { leave3d(); flat.showCountry() }
 export const clockMoved = () => { world?.clockMoved(); flat.clockMoved() }

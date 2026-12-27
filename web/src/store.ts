@@ -27,6 +27,9 @@ export const curve = signal<Int32Array | null>(null)
 export const theme = signal<Theme>((typeof localStorage === 'undefined' ? null : (localStorage.getItem('theme') as Theme)) ?? 'auto')
 export const dark = signal(false)
 export const busiest = signal<Hit[]>([])
+/** The guide and the page shown, null for the list of topics. `open` keeps it in front of what is selected on the map. */
+export const guide = signal<{ page: string | null; open: boolean } | null>(null)
+export const guideShown = computed(() => !!guide.value && (guide.value.open || (!vehicle.value && !station.value)))
 /** The 3D view, and what stopped it if it did not open. */
 export const three = signal<'off' | 'loading' | 'on' | 'failed'>('off')
 export const run: { clock: Clock } = { clock: undefined as unknown as Clock }

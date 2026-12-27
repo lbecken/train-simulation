@@ -1,26 +1,35 @@
+import { signal } from '@preact/signals'
+import type { ComponentType } from 'preact'
 import { useEffect, useRef } from 'preact/hooks'
-import { closeStation, closeVehicle, openStation, openVehicle } from '../app'
+import { closeGuide, closeStation, closeVehicle, openGuide, openStation, openVehicle } from '../app'
 import { clockText } from '../clock'
 import { ask } from '../engine'
 import { LANGUAGES, language, locale, setLanguage, t, type Language } from '../i18n'
 import type { BoardRow, VehicleInfo } from '../sim'
 import * as s from '../store'
 import { setTheme } from '../app'
-import { Button, Line } from './parts'
+import { Button, Icon, Line } from './parts'
 import { Search } from './Search'
 
 const number = (n: number, digits = 0) => n.toLocaleString(locale(), { maximumFractionDigits: digits, minimumFractionDigits: digits })
 
+/** The guide comes with the first visit to it. */
+const guidePanel = signal<ComponentType | null>(null)
+
 export function Panel() {
+  const shown = s.guideShown.value, Guide = guidePanel.value
+  useEffect(() => { if (shown && !guidePanel.value) void import('../guide/Guide').then((m) => { guidePanel.value = m.Guide }) }, [shown])
   const next: Record<s.Theme, s.Theme> = { auto: 'light', light: 'dark', dark: 'auto' }, theme = s.theme.value
   return (
     <aside class="panel">
       <header class="bar">
         <Search />
         <Button icon={theme} label={`${t().theme}: ${t().themes[theme]}`} onClick={() => setTheme(next[theme])} class="square" />
+        <Button icon="book" label={t().guide} pressed={shown} onClick={() => { if (shown) closeGuide(); else openGuide(s.guide.value?.page) }} class={shown ? 'square on' : 'square'} />
         <select aria-label={t().language} value={language.value} onChange={(e) => setLanguage(e.currentTarget.value as Language)}>{LANGUAGES.map((l) => <option key={l} value={l}>{l.toUpperCase()}</option>)}</select>
       </header>
-      {s.vehicle.value ? <Vehicle v={s.vehicle.value} /> : s.station.value ? <Station /> : <Home />}
+      {s.guide.value && !shown && <button type="button" class="toguide" onClick={() => openGuide(s.guide.value?.page)}><Icon name="back" />{t().backToGuide}</button>}
+      {shown ? Guide && <Guide /> : s.vehicle.value ? <Vehicle v={s.vehicle.value} /> : s.station.value ? <Station /> : <Home />}
     </aside>
   )
 }
@@ -29,6 +38,7 @@ function Home() {
   return (
     <section class="scroll">
       <p class="lead">{t().hint}</p>
+      <button type="button" class="toguide big" onClick={() => openGuide()}><Icon name="book" /><span><b>{t().guide}</b>{t().guideHint}</span><Icon name="forward" /></button>
       <h3>{t().busiest}</h3>
       <ul class="plain">{s.busiest.value.map((h) => <li key={h.station}><button type="button" onClick={() => openStation(h)}>{h.name}</button></li>)}</ul>
       <p class="quiet small">{t().unofficial}</p>

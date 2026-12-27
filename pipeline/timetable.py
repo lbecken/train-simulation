@@ -16,6 +16,10 @@ MODE_SQL = """case
   when rt between 1400 and 1499 or rt = 7 then 4
   when rt between 1300 and 1399 or rt in (5, 6) then 5
   else 2 end"""
+# A non-stop ride of at least so many km as the crow flies that is planned slower than this, in km/h, does not use a
+# new high-speed line, even if one leads there: while the Gotthard Base Tunnel is closed for maintenance, trains take
+# the mountain line and need an hour more.
+FAR, SLOW = 40, 75
 
 
 def connect(work, read_only=False):
@@ -54,6 +58,15 @@ def build(gtfs, work):
         select t.trip_id, t.service_id, coalesce(t.trip_short_name, '') number, coalesce(t.trip_headsign, '') headsign,
                r.line, r.cat, r.operator, r.mode
         from (select * from {csv('trips')} z) t join route r using (route_id)""")
+    # one digit per hop, 1 where the old line has to be taken, empty where no hop of a trip needs it
+    con.execute(f"""create or replace table way as
+        with hop as (
+          select trip_id, seq, lead(arr) over w - dep ride,
+                 sqrt(pow((lead(lat) over w - lat) * 111.3, 2) + pow((lead(lon) over w - lon) * 76.2, 2)) km
+          from visit join stop using (stop_id) join trip using (trip_id) where mode = 0
+          window w as (partition by trip_id order by seq))
+        select trip_id, string_agg(case when km >= {FAR} and km * 60 < {SLOW} * ride then '1' else '0' end, '' order by seq) way
+        from hop where km is not null group by trip_id having contains(way, '1')""")
     con.execute("""create or replace table run as
         with g as (
           select trip_id, min(dep) t0, count(*) n, count(*) filter (swiss) sw,
@@ -61,15 +74,16 @@ def build(gtfs, work):
                  string_agg(arr::varchar || ',' || dep::varchar, ',' order by seq) times,
                  string_agg(case when no_board and no_alight then '3' when no_board then '1' when no_alight then '2' else '0' end, '' order by seq) flags
           from visit join stop using (stop_id) group by trip_id)
-        select t.*, g.* exclude (trip_id, sw) from g join trip t using (trip_id) where sw >= 2 and n >= 2""")
+        select t.*, g.* exclude (trip_id, sw), coalesce(way, '') way
+        from g join trip t using (trip_id) left join way using (trip_id) where sw >= 2 and n >= 2""")
     con.execute("drop table visit")
     con.execute("""create or replace table pattern as
-        select (row_number() over (order by mode, stops) - 1)::int id, mode, stops from (select distinct mode, stops from run)""")
+        select (row_number() over (order by mode, stops, way) - 1)::int id, mode, stops, way from (select distinct mode, stops, way from run)""")
     con.execute(f"create or replace table cal as select * from {csv('calendar')} c where service_id in (select service_id from run)")
     con.execute(f"create or replace table cal_date as select * from {csv('calendar_dates')} c where service_id in (select service_id from run)")
     con.execute(f"""copy (select lon, lat, uic, platform from stop order by id)
         to '{work}/stops.tsv' (header false, delimiter '\t', quote '')""")
-    con.execute(f"""copy (select mode, stops from pattern order by id)
+    con.execute(f"""copy (select mode, stops, way from pattern order by id)
         to '{work}/patterns.tsv' (header false, delimiter '\t', quote '')""")
     return con
 

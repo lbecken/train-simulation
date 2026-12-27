@@ -112,6 +112,8 @@ export class Fleet {
     for (let i = 0; i < number.length; i++) this.seconds.set((number[i]! * 8192 + station[i]!) * 2 + departure[i]!, time[i]!)
   }
 
+  /** Planned departure times that are published to the second. */
+  *planned() { for (const [key, s] of this.seconds) if (key % 2) yield s }
   text(label: number, part: 0 | 1 | 2 | 3) { return this.strings[this.label[part * this.labels + label]!]! }
   station(i: number) { return this.strings[this.stationName[i]!]! }
   platform(stop: number) { return this.strings[this.stopPlatform[stop]!]! }

@@ -32,9 +32,11 @@ export const hover = { element: null as HTMLElement | null }
 
 const compact = () => innerWidth < 900
 /** Space covered by panels, so that the country and followed trains sit in the free part. */
-const padding = () => (compact() ? { top: 90, left: 8, right: 8, bottom: Math.round(innerHeight * 0.38) + 116 } : { top: 40, left: innerWidth > 1500 ? 130 : 40, right: 440, bottom: 120 })
+const padding = () => (compact() ? { top: 90, left: 8, right: 8, bottom: Math.round(innerHeight * (s.guideShown.value ? 0.52 : 0.38)) + 116 } : { top: 40, left: innerWidth > 1500 ? 130 : 40, right: 440, bottom: 120 })
 export const showCountry = (animate = true) => map.fitBounds(SWISS, { animate, bearing: 0, pitch: 0 })
 export const zoomBy = (d: number) => map.easeTo({ zoom: map.getZoom() + d, duration: 250 })
+/** Exactly this view, for the examples of the guide. */
+export const show = (p: { x: number; y: number }, zoom: number) => { gliding = true; map.flyTo({ center: [xToLon(p.x), yToLat(p.y)], zoom, bearing: 0, pitch: 0, duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1800 }) }
 export const goTo = (p: { x: number; y: number }, zoom: number) => { gliding = true; map.flyTo({ center: [xToLon(p.x), yToLat(p.y)], zoom: Math.max(zoom, map.getZoom()), duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1400 }) }
 
 const points = (hits: Hit[]): Points => ({ type: 'FeatureCollection', features: hits.map((h) => ({ type: 'Feature', id: h.pack * 1e6 + h.station, properties: { pack: h.pack, station: h.station, uic: h.uic, name: h.name, visits: h.visits }, geometry: { type: 'Point', coordinates: [xToLon(h.x), yToLat(h.y)] } })) })
@@ -91,6 +93,7 @@ export async function startMap(container: HTMLElement, base: string, stations: H
   map.addLayer(layer, own.above[0]!.id)
   layer.dark = s.dark.value
   map.on('move', moved)
+  s.guideShown.subscribe(() => { if (compact()) map.setPadding(padding()) })
   map.on('resize', () => { map.setPadding(padding()); stream.stale = true })
   map.on('dragstart', () => { gliding = false })
   map.on('moveend', () => { gliding = false })

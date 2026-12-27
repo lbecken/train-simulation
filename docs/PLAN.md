@@ -4,8 +4,8 @@ A web app that shows every train, bus, tram, boat and cable car in Switzerland m
 tracks, roads and lakes, driven by the official 2027 timetable and the current Swiss time.
 Pick a region or a station, watch it in 3D, and read its departure board.
 
-Status: the living map (phase 1), the 3D view of the whole country (phase 2) and the models of real vehicles
-(phase 3) are built. Next is the guide.
+Status: the living map (phase 1), the 3D view of the whole country (phase 2), the models of real vehicles
+(phase 3) and the guide are built. Next are the driver's-eye camera, the diorama mode and sound.
 
 ![Every train in Switzerland, computed from the 2027 timetable](images/feasibility-2027-01-12.png)
 
@@ -100,6 +100,9 @@ All numbers come from the timetable published on 19 December 2026.
   built that way, but the data has whole minutes, so some still brush for a few seconds. **Not built
   yet:** a build step that assigns the loops. Platforms "41/42" and "43/44" in Zürich HB also put two
   trains on one track.
+- **Diversions.** The timetable gives stops and times, not the route. A long non-stop ride planned far too slowly for a
+  new high-speed line is sent over the old one. This matters from 11 to 22 January 2027, when the Gotthard
+  Base Tunnel is maintained and most long-distance trains cross the mountain.
 - **Heights.** Every track has its surveyed height, checked for impossible slopes. In 3D the vehicles
   are set onto exactly the rails that are drawn.
 
@@ -135,20 +138,25 @@ All of these are free, and the web layers load in a browser without a key.
 
 ## The guide
 
-Every page has a "show me" button that moves the map, clock and speed to a real example.
+Built: twelve pages in four languages, opened from the start panel, the book button or a link such as `?guide=pulse`.
+The diagrams are counted from the timetable of the day named below them, and most pages have a button that sets
+clock, speed and map to a real example. The tests check the claims against the timetable.
 
 | Page | Shown with |
 |---|---|
-| The heartbeat (Taktfahrplan) | Bern, 07:00 to 19:00: 48 long-distance arrivals in the five minutes before the hour and one departure, then 61 departures in the five minutes after |
-| Staggered departures | Trains are planned to leave a few seconds after the printed minute, most often 36 or 12 |
-| "Always" on time? | Here, yes: it runs the timetable. In reality 94.1% of SBB trains in 2025, counting less than 3 minutes late as on time |
-| Trains that always meet | Both directions of a line cross at the same places every hour |
-| The bus is waiting | At quiet stations 50% of buses leave 3 to 8 minutes after a train, against about 22% by chance |
-| The clock that pauses | The second hand runs round in 58.5 seconds, then waits for the minute signal |
-| Einstein in Bern | Clock synchronisation and the patent office: what is documented and what is legend |
-| Also | Reading a board, train categories, keeping left, tunnels, Bahn 2000 |
+| Using the simulator, Which train is which | Map, time and 3D; IC, IR, RE, S and R with their colours and the number of services |
+| The heartbeat | Arrivals and departures round the clock face for Bern, Zürich, Basel, Olten, Winterthur and St. Gallen |
+| As fast as necessary | Quickest direct trains between the hubs: Zürich to Bern in 56 minutes, just under the hour |
+| One after another (staggered departures) | Trains at the platforms of Zürich HB from 7:50 to 8:15, and the planned second of 6,642 departures |
+| Trains that always meet | The graphic timetable between Lucerne and Interlaken |
+| The bus is waiting | Trains and buses in Ilanz, Brienz, Affoltern am Albis and Frick |
+| "Always" on time | Here, yes: it runs the timetable. In reality 94.1% of SBB trains in 2025, counting less than 3 minutes late as on time |
+| The clock that waits | The second hand runs round in 58.5 seconds, then waits for the minute signal. Our own drawing, not the station clock |
+| Einstein and the clocks | What is documented and what is not proven |
+| Under the Alps | Heights of the mountain line and the base tunnel, and the trains on each |
+| One day in numbers | Services and kilometres of the day on the clock, and the longest ride |
 
-Each fact is linked to its source.
+Facts from outside the timetable are linked to their source on the page.
 
 ## Phases
 
@@ -158,7 +166,7 @@ Each phase ends with something you can open and use.
 2. **3D view (built).** Trains centred at platforms; terrain, buildings, tracks, bridges, platforms, overhead line and all vehicles to scale, everywhere in the country, by day and night.
 3. **Real vehicles (built).** Today's train types, trams, buses, boats, funiculars and cable cars recognisable by their
    shape, in the 3D view only. Still open: trees, signals, tram wires and station furniture.
-4. **Depth.** Guide, driver's-eye camera, diorama mode, sound.
+4. **Depth.** Guide (built), driver's-eye camera, diorama mode, sound.
 5. **Finish.** Phones, accessibility, all languages, offline use.
 
 ## Risks

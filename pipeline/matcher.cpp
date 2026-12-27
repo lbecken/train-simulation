@@ -2,7 +2,7 @@
 //
 // usage: matcher network.osm.pbf stops.tsv patterns.tsv out_prefix [places.tsv [survey.bin]]
 //   stops.tsv     lon lat uic platform              (one stop per line, tab separated)
-//   patterns.tsv  mode stop,stop,stop               (modes: see enum Mode)
+//   patterns.tsv  mode stop,stop,stop [way]         (modes: see enum Mode; way: one digit per hop, 1 = by the old line)
 //   places.tsv    exact stopping places of trains, "lon lat" per track (see platforms.py)
 //   out_prefix.paths     unique paths with a time fraction per vertex
 //   out_prefix.tails     track beyond the first and last point of each path, where trains reach past them
@@ -179,6 +179,8 @@ static const ModeCfg CFG[MODES] = {
     /*FUNI*/ {RAIL, {60, 150, 300, 500}, 3, 28, 1.2f, 1, .5f, 8, .4f, 9, {3, 3, 3, 1, 0, 0}},
     /*CABLE*/ {WATER, {0, 0, 0, 0}, 0, 10, 9, 1, 5, 20, .5f, 9, {0, 0, 0, 0, 0, 0}}};
 static Graph G[NETS];
+// Tracks for more than this (m/s) are new lines. They cost so much on hops that have to use the old line that any other way is taken.
+static const float NEW_LINE = 45, KEEP_OFF = 8;
 
 struct Stop { P p; std::vector<P> at; };  // at: known positions on the right track
 static std::vector<Stop> stops;
@@ -228,9 +230,9 @@ static std::vector<P> tail(const Graph& g, int mode, const Cand& c, int dir, dou
 }
 
 struct Search {
-  std::vector<float> D; std::vector<uint32_t> prev, seen, done; uint32_t tick = 0; int mode = -1;
+  std::vector<float> D; std::vector<uint32_t> prev, seen, done; uint32_t tick = 0; int mode = -1; bool old = false;
   using Q = std::pair<float, uint32_t>;
-  float ec(const Graph& g, uint32_t d) const { const Edge& e = g.E[d >> 1]; return e.len / e.v * ((d & 1) ? e.mr : e.mf) * CFG[mode].cls[e.cls]; }
+  float ec(const Graph& g, uint32_t d) const { const Edge& e = g.E[d >> 1]; return e.len / e.v * ((d & 1) ? e.mr : e.mf) * CFG[mode].cls[e.cls] * (old && e.v > NEW_LINE ? KEEP_OFF : 1); }
   // Cost from (src, direction) to every target in both directions. Optionally returns one path.
   void run(int m, const Cand& s, int dir, const std::vector<Cand>& T, std::vector<float>& cost, int want, std::vector<uint32_t>* path, float bound = INFINITY) {
     mode = m; const auto& c = CFG[m]; const Graph& g = G[c.net]; size_t N = 2 * g.E.size();
@@ -316,14 +318,14 @@ int main(int argc, char** argv) {
   { std::ifstream f(argv[2]), places(argc > 5 ? argv[5] : ""); std::string l, at; while (at.clear(), std::getline(f, l)) { std::vector<std::string> c; std::stringstream s(l); std::string x; while (std::getline(s, x, '\t')) c.push_back(x); c.resize(4); Stop st{{std::stod(c[0]) * KX, std::stod(c[1]) * KY}, {}}; std::string pl = c[3];
       if (std::getline(places, at)) { std::stringstream z(at); double lon, lat; while (z >> lon >> lat) { P p{lon * KX, lat * KY}; if (dist(p, st.p) < 1500) st.at.push_back(p); } if (!st.at.empty()) { st.p = st.at[0]; stops.push_back(st); continue; } }
       auto it = platforms.find(c[2] + "|" + pl); if (it == platforms.end()) { while (!pl.empty() && !std::isdigit((unsigned char)pl.back())) pl.pop_back(); it = platforms.find(c[2] + "|" + pl); } if (!c[2].empty() && it != platforms.end() && dist(it->second, st.p) < 600) { st.p = it->second; st.at = {st.p}; } else if (at == "?") st.at = {st.p}; stops.push_back(st); } }
-  struct Pat { int mode; std::vector<int> s; }; std::vector<Pat> pats; { std::ifstream f(argv[3]); std::string l; while (std::getline(f, l)) { Pat p; size_t t = l.find('\t'); p.mode = std::stoi(l.substr(0, t)); std::stringstream s(l.substr(t + 1)); std::string x; while (std::getline(s, x, ',')) p.s.push_back(std::stoi(x)); pats.push_back(p); } }
+  struct Pat { int mode; std::vector<int> s; std::string way; }; std::vector<Pat> pats; { std::ifstream f(argv[3]); std::string l; while (std::getline(f, l)) { Pat p; size_t t = l.find('\t'); p.mode = std::stoi(l.substr(0, t)); size_t u = l.find('\t', t + 1); if (u != std::string::npos) p.way = l.substr(u + 1); std::stringstream s(l.substr(t + 1, u - t - 1)); std::string x; while (std::getline(s, x, ',')) p.s.push_back(std::stoi(x)); pats.push_back(p); } }
   unsigned NT = std::max(1u, std::thread::hardware_concurrency()); auto par = [&](size_t n, std::function<void(size_t, Search&)> fn) { std::atomic<size_t> i{0}; std::vector<std::thread> t; for (unsigned k = 0; k < NT; k++) t.emplace_back([&] { Search s; for (size_t j; (j = i++) < n;) fn(j, s); }); for (auto& x : t) x.join(); };
   std::map<std::pair<int, int>, int> ci; std::vector<std::pair<int, int>> ck; auto cid = [&](int m, int s) { auto r = ci.emplace(std::make_pair(m, s), ck.size()); if (r.second) ck.push_back({m, s}); return r.first->second; };
-  std::map<std::pair<int, int>, int> hi; std::vector<std::pair<int, int>> hk; std::vector<std::vector<int>> ph(pats.size());
-  for (size_t i = 0; i < pats.size(); i++) for (size_t k = 0; k + 1 < pats[i].s.size(); k++) { auto key = std::make_pair(cid(pats[i].mode, pats[i].s[k]), cid(pats[i].mode, pats[i].s[k + 1])); auto r = hi.emplace(key, hk.size()); if (r.second) hk.push_back(key); ph[i].push_back(r.first->second); }
+  struct Hop { int first, second; bool old; }; std::map<std::tuple<int, int, bool>, int> hi; std::vector<Hop> hk; std::vector<std::vector<int>> ph(pats.size());
+  for (size_t i = 0; i < pats.size(); i++) for (size_t k = 0; k + 1 < pats[i].s.size(); k++) { Hop o{cid(pats[i].mode, pats[i].s[k]), cid(pats[i].mode, pats[i].s[k + 1]), k < pats[i].way.size() && pats[i].way[k] == '1'}; auto r = hi.emplace(std::make_tuple(o.first, o.second, o.old), hk.size()); if (r.second) hk.push_back(o); ph[i].push_back(r.first->second); }
   std::vector<std::vector<Cand>> C(ck.size()); std::vector<std::vector<float>> side(ck.size()); par(ck.size(), [&](size_t i, Search&) { C[i] = candidates(ck[i].first, stops[ck[i].second]); side[i] = left_side(ck[i].first, stops[ck[i].second], C[i]); }); log("stops " + std::to_string(ck.size()) + ", hops " + std::to_string(hk.size()));
   std::vector<std::vector<float>> M(hk.size());
-  par(hk.size(), [&](size_t i, Search& s) { auto &A = C[hk[i].first], &B = C[hk[i].second]; if (A.empty() || B.empty() || hk[i].first == hk[i].second) return; M[i].assign(A.size() * 2 * B.size() * 2, INFINITY); std::vector<float> c; float top = INFINITY, rev = CFG[ck[hk[i].first].first].reverse; for (size_t a = 0; a < A.size() * 2; a++) { s.run(ck[hk[i].first].first, A[a / 2], a & 1, B, c, -1, nullptr, top + 2 * rev + 60); top = std::min(top, *std::min_element(c.begin(), c.end())); std::copy(c.begin(), c.end(), M[i].begin() + a * B.size() * 2); } }); log("costs computed");
+  par(hk.size(), [&](size_t i, Search& s) { auto &A = C[hk[i].first], &B = C[hk[i].second]; if (A.empty() || B.empty() || hk[i].first == hk[i].second) return; M[i].assign(A.size() * 2 * B.size() * 2, INFINITY); s.old = hk[i].old; std::vector<float> c; float top = INFINITY, rev = CFG[ck[hk[i].first].first].reverse; for (size_t a = 0; a < A.size() * 2; a++) { s.run(ck[hk[i].first].first, A[a / 2], a & 1, B, c, -1, nullptr, top + 2 * rev + 60); top = std::min(top, *std::min_element(c.begin(), c.end())); std::copy(c.begin(), c.end(), M[i].begin() + a * B.size() * 2); } }); log("costs computed");
   // choose one consistent chain per pattern
   std::vector<std::vector<int64_t>> pick(pats.size());
   par(pats.size(), [&](size_t i, Search&) { auto& h = ph[i]; auto& c = CFG[pats[i].mode]; pick[i].assign(h.size(), -1); size_t k = 0;
@@ -334,7 +336,7 @@ int main(int argc, char** argv) {
       if (e == k) { k++; continue; } int b = std::min_element(d.begin(), d.end()) - d.begin(); for (size_t j = e; j-- > k;) { int a = B[j - k][b]; pick[i][j] = int64_t(a) * C[hk[h[j]].second].size() * 2 + b; b = dep[j - k][a]; } k = e; } });
   std::map<std::pair<int, int64_t>, int> ui; std::vector<std::pair<int, int64_t>> uk; for (size_t i = 0; i < pats.size(); i++) for (size_t k = 0; k < ph[i].size(); k++) { auto r = ui.emplace(std::make_pair(ph[i][k], pick[i][k]), uk.size()); if (r.second) uk.push_back(r.first->first); } log("chains chosen, unique paths " + std::to_string(uk.size()));
   std::vector<Path> out(uk.size()); std::atomic<int> none{0}; std::vector<std::vector<std::atomic<uint8_t>>> used; for (auto& g : G) used.emplace_back(g.E.size());
-  par(uk.size(), [&](size_t i, Search& s) { auto [h, pk] = uk[i]; auto [ca, cb] = hk[h]; int m = ck[ca].first; Path& o = out[i]; o.mode = m; o.straight = 0; const Graph& g = G[CFG[m].net]; std::vector<P> p; std::vector<float> v;
+  par(uk.size(), [&](size_t i, Search& s) { auto [h, pk] = uk[i]; auto [ca, cb, old] = hk[h]; int m = ck[ca].first; s.old = old; Path& o = out[i]; o.mode = m; o.straight = 0; const Graph& g = G[CFG[m].net]; std::vector<P> p; std::vector<float> v;
     if (pk >= 0) { auto &A = C[ca], &B = C[cb]; int nb = B.size() * 2, a = pk / nb, b = pk % nb; std::vector<float> c; std::vector<uint32_t> es; s.run(m, A[a / 2], a & 1, B, c, b, &es);
       for (size_t k = 0; k < es.size(); k++) { const Edge& E = g.E[es[k] >> 1]; bool r = es[k] & 1; used[CFG[m].net][es[k] >> 1] |= 1 << m; std::vector<P> q(&g.pts[E.g0], &g.pts[E.g0] + E.gn); if (r) std::reverse(q.begin(), q.end()); float lo = 0, hi = E.len; if (k == 0) lo = r ? E.len - A[a / 2].off : A[a / 2].off; if (k + 1 == es.size()) hi = r ? E.len - B[b / 2].off : B[b / 2].off;
         float w = 0; auto add = [&](P x) { if (p.empty() || dist(p.back(), x) > .02) { p.push_back(x); v.push_back(E.v); } else v.back() = E.v; }; for (size_t j = 0; j + 1 < q.size(); j++) { float l = dist(q[j], q[j + 1]); auto lerp = [&](float z) { return mix(q[j], q[j + 1], l > 0 ? (z - w) / l : 0); }; if (w + l >= lo && w <= hi) { add(lerp(std::max(lo, w))); add(lerp(std::min(hi, w + l))); } w += l; } } }

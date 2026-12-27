@@ -5,7 +5,7 @@ import { ask, onProgress } from './engine'
 import { actions, addHalts, startMap } from './map'
 import type { Hit } from './sim'
 import * as s from './store'
-import { clockMoved, enter3d, goTo, useStations } from './view'
+import { clockMoved, enter3d, goTo, showCountry, showIn3d, showOnMap, useStations } from './view'
 
 const BASE = import.meta.env.BASE_URL
 let stations: Hit[] = []
@@ -24,6 +24,7 @@ export async function start(container: HTMLElement) {
     await startMap(container, new URL(BASE, location.href).href, stations, main.trains)
     s.ready.value = true
     if (wish.station) openStation(wish.station)
+    if (wish.guide !== null) openGuide(wish.guide || null)
     setInterval(second, 250)
     actions.station = (h) => openStation(h, false)
     actions.vehicle = (key) => void openVehicle(key, false)
@@ -36,11 +37,11 @@ export async function start(container: HTMLElement) {
   }
 }
 
-/** Links may carry a moment, a station and the view, e.g. ?at=2027-01-12T10:28&station=8507000&view=3d, and a camera: &look=lon,lat,distance,bearing,tilt */
+/** Links may carry a moment, a station and the view, e.g. ?at=2027-01-12T10:28&station=8507000&view=3d, a camera: &look=lon,lat,distance,bearing,tilt, and a page of the guide: &guide=pulse */
 function readLink() {
   const q = new URLSearchParams(location.search), at = q.get('at'), uic = Number(q.get('station')), clock = s.run.clock
   if (at) { const t = Date.parse(at + (at.length === 16 ? ':00Z' : 'Z')); if (Number.isFinite(t)) clock.jump((t - clock.origin) / 1000) }
-  return { station: uic ? stations.find((h) => h.uic === uic) : undefined, three: q.get('view') === '3d', look: q.get('look')?.split(',').map(Number) }
+  return { station: uic ? stations.find((h) => h.uic === uic) : undefined, three: q.get('view') === '3d', guide: q.get('guide'), look: q.get('look')?.split(',').map(Number) }
 }
 
 export async function loadBuses() {
@@ -70,7 +71,27 @@ export function setTheme(t: s.Theme) { s.theme.value = t; localStorage.setItem('
 /** Changes the clock and tells everything that shows a moment. */
 export function setClock(change: (c: Clock) => void) { change(s.run.clock); clockMoved(); second(); s.clockState.value++ }
 
+export const stationOf = (uic: number) => stations.find((h) => h.uic === uic)
+export const openGuide = (page: string | null = null) => { s.guide.value = { page, open: true } }
+export const closeGuide = () => { s.guide.value = null }
+
+export interface Demo { /** Seconds since the first day, or the present if missing. */ time?: number; speed?: number; /** A place and how close, or the whole country if missing. */ at?: { x: number; y: number }; zoom?: number; look?: number[]; key?: number; follow?: boolean }
+/** Plays an example of the guide: sets the clock, clears the map and goes there. The guide stays in front. */
+export async function play(d: Demo) {
+  if (s.guide.value) s.guide.value = { ...s.guide.value, open: true }
+  s.shown.value = { trains: true, buses: true, trams: true, boats: true, cables: true }
+  setClock((c) => { if (d.time === undefined) c.goLive(); else { c.jump(d.time); c.setSpeed(d.speed ?? 1) } })
+  s.follow.value = false; s.station.value = null; s.board.value = null
+  s.vehicle.value = d.key === undefined ? null : await ask('vehicle', d.key, s.run.clock.now())
+  if (d.look) return showIn3d(d.look)
+  const at = d.at ?? (s.vehicle.value?.visible ? s.vehicle.value : null)
+  if (at) showOnMap(at, d.zoom ?? 14); else showCountry()
+  s.follow.value = !!d.follow
+}
+const setGuideAside = () => { if (s.guide.value?.open) s.guide.value = { ...s.guide.value, open: false } }
+
 export function openStation(h: Hit, fly = true) {
+  setGuideAside()
   s.vehicle.value = null; s.follow.value = false
   if (s.station.value?.pack !== h.pack || s.station.value.station !== h.station) { s.board.value = null; s.tab.value = h.pack ? 'local' : 'departures' }
   s.station.value = h
@@ -78,6 +99,7 @@ export function openStation(h: Hit, fly = true) {
 }
 export async function openVehicle(key: number, fly = true) {
   const v = await ask('vehicle', key, s.run.clock.now())
+  setGuideAside()
   // in 3D a train is out of sight in seconds, so the camera goes along at once
   s.follow.value = s.three.value === 'on' && v.visible
   s.vehicle.value = v

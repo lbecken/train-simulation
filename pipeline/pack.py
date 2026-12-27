@@ -159,7 +159,7 @@ def pack(work, out, formation_csv, codes_csv, pack_name):
     weight = {s: int(b.sum()) for s, b in bits.items()}
     visits = np.zeros(len(groups))
     per_pattern = np.zeros(len(keep))
-    for pid, service, n in con.sql(f"select p.id, r.service_id, sum(case when r.cat in {FAST} then 5 else 1 end) from run r join pattern p on p.mode = r.mode and p.stops = r.stops where r.mode in {tuple(modes) + (99,)} group by all").fetchall():
+    for pid, service, n in con.sql(f"select p.id, r.service_id, sum(case when r.cat in {FAST} then 5 else 1 end) from run r join pattern p on p.mode = r.mode and p.stops = r.stops and p.way = r.way where r.mode in {tuple(modes) + (99,)} group by all").fetchall():
         per_pattern[new_pattern[pid]] += float(n) * weight.get(service, 0)
     station_of = np.array([station_no[stops[s][5] or stops[s][1]] for s in used])
     for i in range(len(keep)):
@@ -167,7 +167,7 @@ def pack(work, out, formation_csv, codes_csv, pack_name):
 
     # services
     runs = con.sql(f"""select r.service_id, r.number, r.headsign, r.line, r.cat, r.operator, r.t0, r.times, r.flags, p.id
-        from run r join pattern p on p.mode = r.mode and p.stops = r.stops where r.mode in {tuple(modes) + (99,)}
+        from run r join pattern p on p.mode = r.mode and p.stops = r.stops and p.way = r.way where r.mode in {tuple(modes) + (99,)}
         order by p.id, r.t0, r.number, r.service_id""").fetchall()
     times, flags, labels, services, forms = Index(), Index(), Index(), Index(), Index()
     flags.of("")

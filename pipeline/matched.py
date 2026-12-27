@@ -42,7 +42,7 @@ def report(work):
     head, xy, _ = load_paths(work)
     hops = np.fromfile(f"{work}/matched.patterns", dtype=np.int32)
     pats = con.sql("""select p.id, p.mode, p.stops, count(*) runs, any_value(r.times) times
-        from pattern p join run r on r.mode = p.mode and r.stops = p.stops group by all order by p.id""").fetchall()
+        from pattern p join run r on r.mode = p.mode and r.stops = p.stops and r.way = p.way group by all order by p.id""").fetchall()
     stop = con.sql("select id, name, swiss from stop order by id").fetchall()
     rows, at = [], 0
     for _, mode, stops, runs, times in pats:

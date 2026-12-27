@@ -1,4 +1,4 @@
-// Drives the built app in a real browser. Usage: vite preview --port 4173 & node test/browser.mjs [journey|controls|touch|three]
+// Drives the built app in a real browser. Usage: vite preview --port 4173 & node test/browser.mjs [journey|controls|touch|three|guide|guidelink]
 import { createRequire } from 'node:module'
 const { chromium } = createRequire(import.meta.url)('playwright')
 const proxy = process.env.HTTPS_PROXY, url = process.env.APP_URL ?? 'http://127.0.0.1:4173/'
@@ -190,7 +190,59 @@ async function three() {
   check('no errors in 3D', !p.problems.length, [...new Set(p.problems)].slice(0, 4).join(' | '))
 }
 
-const all = { journey, controls, touch, three }, wanted = process.argv.slice(2)
+async function guide() {
+  const p = await open('?at=2027-01-26T08:06'), title = () => text(p, '.guide h2'), clock = () => text(p, '.time'), back = () => p.locator('.guide .head button').first().click()
+  p.setDefaultTimeout(8000)
+  await p.locator('.toguide').click(); await p.waitForSelector('.topics')
+  check('the guide opens from the start panel', (await p.locator('.topics li').count()) === 12)
+  // the buses come later than the trains, and one page needs them
+  await p.waitForFunction(() => !/…/.test(document.querySelector('.list').textContent), null, { timeout: 40000 })
+  const seen = []
+  for (let i = 0; i < 12; i++) {
+    await p.locator('.topics li button').nth(i).click()
+    await p.waitForSelector('.guide .nextpage')
+    await p.waitForFunction(() => document.querySelector('.guide').textContent.length > 450, null, { timeout: 15000 }).catch(() => {})
+    seen.push(await p.evaluate(() => ({ title: document.querySelector('.guide h2').textContent, text: document.querySelector('.guide').textContent, pictures: document.querySelectorAll('.guide .plot svg').length, wide: document.querySelector('.panel .scroll').scrollWidth - document.querySelector('.panel .scroll').clientWidth })))
+    await back()
+  }
+  check('every page has its content', new Set(seen.map((x) => x.title)).size === 12 && seen.every((x) => x.text.length > 450 && !/undefined|NaN|\[object/.test(x.text) && x.wide <= 0), seen.filter((x) => x.text.length <= 450 || /undefined|NaN|\[object/.test(x.text) || x.wide > 0).map((x) => `${x.title}: ${x.text.length} letters, ${x.wide} px`).join(', '))
+  check('the timetable pages have their diagrams', [2, 3, 4, 5, 6, 10].every((i) => seen[i].pictures > 0), seen.map((x) => x.pictures).join(' '))
+  // an example sets clock, speed and map, and the guide stays
+  await p.locator('.topics li button').nth(2).click()
+  const zoom = await p.evaluate(() => window.flat.getZoom())
+  await p.locator('.show').click(); await p.waitForTimeout(2500)
+  check('an example plays on the map', /^07:(48|49)/.test(await clock()) && (await p.evaluate(() => window.flat.getZoom())) > zoom + 3 && (await title()) === 'The heartbeat', await clock())
+  // the mark on the dial follows the running clock
+  const first = await text(p, '.guide .readout'); await p.waitForTimeout(8000)
+  check('the diagram runs with the clock', (await text(p, '.guide .readout')) !== first, first)
+  await back(); await p.locator('.topics li button').nth(10).click(); await p.waitForSelector('.show')
+  await p.locator('.show').click(); await p.waitForTimeout(2500)
+  const label = await text(p, '.tag')
+  check('a train is followed under the Alps', /\d{3} km\/h/.test(label), label.replace(/\s+/g, ' '))
+  // from the guide to a board and back
+  await back(); await p.locator('.topics li button').nth(1).click(); await p.locator('.show').click()
+  await p.waitForSelector('.tabs')
+  check('the guide opens a board', (await text(p, 'h2')) === 'Bern' && (await p.locator('.guide').count()) === 0)
+  await p.locator('.toguide').click(); await p.waitForSelector('.guide h2')
+  check('and is still there afterwards', (await title()) === 'Which train is which')
+  await p.locator('select').first().selectOption('de')
+  await p.waitForFunction(() => document.querySelector('.guide h2')?.textContent === 'Welcher Zug ist das?', null, { timeout: 5000 }).catch(() => {})
+  check('the guide speaks the chosen language', (await title()) === 'Welcher Zug ist das?', await title())
+  await p.keyboard.press('Escape'); await p.waitForTimeout(300)
+  check('Escape closes the guide', (await p.locator('.guide').count()) === 0)
+  check('no errors in the guide', !p.problems.length, p.problems.join(' | '))
+}
+
+async function guidelink() {
+  // a link opens a page, and its diagrams answer to the keyboard
+  const q = await open('?at=2027-01-26T08:06&guide=hubs', { width: 390, height: 844 })
+  await q.waitForSelector('.guide svg'); const before = await text(q, '.guide .readout')
+  await q.locator('.guide [tabindex="0"]').first().focus(); await q.keyboard.press('ArrowRight'); await q.keyboard.press('ArrowRight'); await q.waitForTimeout(200)
+  check('diagrams can be read with the keyboard', (await text(q, '.guide .readout')) !== before, `${before} > ${await text(q, '.guide .readout')}`)
+  check('the guide fits a phone', (await q.evaluate(() => document.documentElement.scrollWidth)) <= 390)
+}
+
+const all = { journey, controls, touch, three, guide, guidelink }, wanted = process.argv.slice(2)
 await Promise.all(Object.keys(all).filter((k) => !wanted.length || wanted.includes(k)).map((k) => all[k]().catch((e) => check('run', false, e.message.slice(0, 300)))))
 await browser.close()
 process.exit(failed ? 1 : 0)

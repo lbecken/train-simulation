@@ -4,6 +4,7 @@ import { DAY, dayOf } from './clock'
 import { Land } from './world/land'
 import { Rails, type TrackTile } from './world/rails'
 import { ropes, scene, type SceneFrame, type SceneRequest } from './world/scene'
+import * as facts from './guide/facts'
 import { Fleet, GROUPS, keyPack, Mode, type BoardRow, type Vehicle } from './sim'
 
 export interface View { west: number; east: number; north: number; south: number }
@@ -56,6 +57,7 @@ const land = new Land()
 let rails: Rails | undefined, relief: Promise<void> | undefined
 
 const at = (time: number): [number, number] => [dayOf(time), time - dayOf(time) * DAY]
+const heights = (base: string) => (relief ??= fetchPacked(`${base}data/relief.sns`).then(({ get }) => fleets[0]!.raise(get)))
 const isRail = (m: number) => m === Mode.Train
 
 const calls = {
@@ -93,8 +95,7 @@ const calls = {
   /** Everything the 3D view needs before the first picture. */
   async enter(base: string, lon: number, lat: number) {
     rails ??= new Rails(base, land)
-    relief ??= fetchPacked(`${base}data/relief.sns`).then(({ get }) => fleets[0]!.raise(get))
-    const [height] = await Promise.all([land.settle(lon, lat), relief])
+    const [height] = await Promise.all([land.settle(lon, lat), heights(base)])
     return height || 0
   },
   around: (lon: number, lat: number, reach: number) => rails!.around(lon, lat, reach),
@@ -105,6 +106,16 @@ const calls = {
   heights: async (places: Float64Array) => { if (places.length) await land.settle(places[0]!, places[1]!); return Float32Array.from({ length: places.length / 2 }, (_, i) => land.at(places[2 * i]!, places[2 * i + 1]!)) },
   scene: (q: SceneRequest) => scene(q, fleets, rails!, land),
   ropes: (q: Pick<SceneRequest, 'origin' | 'centre' | 'reach'>) => ropes(q, fleets, land),
+  /** Pictures of the guide. */
+  pulse: (uic: number, day: number) => facts.pulse(fleets[0]!, uic, day),
+  stands: (uic: number, day: number, from: number, to: number) => facts.stands(fleets[0]!, uic, day, from, to),
+  departureSeconds: () => facts.departureSeconds(fleets[0]!),
+  graph: (a: number, b: number, day: number, from: number, to: number) => facts.graph(fleets[0]!, a, b, day, from, to),
+  meeting: (uic: number, day: number, from: number, to: number) => facts.meeting(fleets, uic, day, from, to),
+  links: (hubs: number[], pairs: [number, number][], day: number) => facts.links(fleets[0]!, hubs, pairs, day),
+  numbers: (day: number) => facts.numbers(fleets, day),
+  gotthard: (day: number) => facts.gotthard(fleets[0]!, day),
+  async profile(base: string, a: number, b: number) { await heights(base); return facts.profile(fleets[0]!, a, b) },
   search(query: string, limit: number) {
     const rail = fleets[0]?.search(query, limit) ?? [], rest = fleets[1]?.search(query, limit) ?? []
     return [...rail, ...rest].slice(0, limit)

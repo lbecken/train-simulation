@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'preact/hooks'
 import { useSignal } from '@preact/signals'
-import { closeStation, closeVehicle, start } from '../app'
+import { closeGuide, closeStation, closeVehicle, start } from '../app'
 import { locale, t } from '../i18n'
 import { hover, tag } from '../map'
 import { colourOf } from '../palette'
@@ -14,7 +14,7 @@ export function App() {
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
     void start(box.current!)
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && !(e.target instanceof HTMLInputElement)) { if (s.vehicle.value) closeVehicle(); else closeStation() } }
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && !(e.target instanceof HTMLInputElement)) { if (s.guideShown.value) closeGuide(); else if (s.vehicle.value) closeVehicle(); else closeStation() } }
     addEventListener('keydown', key)
     return () => removeEventListener('keydown', key)
   }, [])

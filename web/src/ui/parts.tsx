@@ -18,6 +18,8 @@ const ICONS = {
   auto: <><circle cx="8" cy="8" r="5.2" /><path d="M8 2.8a5.2 5.2 0 010 10.4z" fill="currentColor" /></>,
   light: <><circle cx="8" cy="8" r="3" /><path d="M8 1.2v1.6M8 13.2v1.6M1.2 8h1.6M13.2 8h1.6M3.2 3.2l1.1 1.1M11.7 11.7l1.1 1.1M12.8 3.2l-1.1 1.1M4.3 11.7l-1.1 1.1" /></>,
   dark: <path d="M13.2 9.6A5.7 5.7 0 016.4 2.8a5.7 5.7 0 106.8 6.8z" />,
+  book: <path d="M8 4.2C6.6 3.1 4.6 2.7 2.2 2.8v9.4c2.4-.1 4.4.3 5.8 1.4 1.4-1.1 3.4-1.5 5.8-1.4V2.8C11.4 2.7 9.4 3.1 8 4.2zM8 4.2v9.4" />,
+  forward: <path d="M6.5 3l5 5-5 5" />,
   layers: <path d="M8 2.2l6 3.2-6 3.2-6-3.2zM2 8.4l6 3.2 6-3.2M2 11.2l6 3.2 6-3.2" />,
 }
 export type IconName = keyof typeof ICONS
