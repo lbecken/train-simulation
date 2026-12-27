@@ -2,6 +2,8 @@
 import { Fleet, Group, GROUPS, keyTrip, Mode, latToY, makeKey, metresAt, xToLon } from '../sim'
 
 export interface Pulse { arrive: number[]; leave: number[]; arrivals: number; departures: number; before: number; after: number }
+export interface Leaving { time: number; line: string; group: number; to: string }
+export interface Rhythm { /** Share of departures that are repeated one hour later, 0 to 1. */ again: number; /** Swiss stations with trains, and those with a train in every hour from 6 to 20. */ stations: number; steady: number }
 export interface Stand { key: number; track: string; line: string; group: number; to: string; arr: number; dep: number; exact: boolean; starts: boolean; ends: boolean }
 export interface Graph { stops: { name: string; km: number }[]; runs: { key: number; up: boolean; line: string; points: [number, number][] }[]; meets: [number, number, number][]; km: number }
 export interface Event { time: number; mode: number; group: number; line: string; place: string; key: number }
@@ -32,6 +34,35 @@ export function pulse(f: Fleet, uic: number, day: number, from = 7, to = 19): Pu
   }
   const sum = (l: number[], ok: (m: number) => boolean) => l.reduce((s, n, m) => s + (ok(m % 30) ? n : 0), 0)
   return { arrive, leave, arrivals: sum(arrive, () => true), departures: sum(leave, () => true), before: sum(arrive, (m) => m >= 20), after: sum(leave, (m) => m < 10) }
+}
+
+/** Every train that leaves a station between two hours, with the minute of the day. */
+export function leaving(f: Fleet, uic: number, day: number, from = 6, to = 21): Leaving[] {
+  const out: Leaving[] = []
+  for (const { trip, i, last } of calls(f, byUic(f, uic), day)) {
+    const time = f.minutes(trip)[2 * i + 1]!, l = f.tripLabel[trip]!
+    if (i < last && time >= from * 60 && time < to * 60) out.push({ time, line: f.text(l, 0) || f.text(l, 1), group: f.labelGroup[l]!, to: f.station(f.stopStation[f.patternStop[f.patternStart[f.tripPattern[trip]!]! + last]!]!) })
+  }
+  return out.sort((a, b) => a.time - b.time)
+}
+
+/** How regular a day is: a departure is repeated if the same line leaves for the same next stop exactly an hour later. */
+export function rhythm(f: Fleet, day: number): Rhythm {
+  const seen = new Set<string>(), all: [string, number][] = [], hours = new Map<number, number>()
+  for (const trip of f.day(day).trip) {
+    const p = f.tripPattern[trip]!
+    if (f.patternMode[p] !== Mode.Train) continue
+    const a = f.patternStart[p]!, b = f.patternStart[p + 1]!, m = f.minutes(trip), line = f.text(f.tripLabel[trip]!, 0)
+    for (let i = a; i < b - 1; i++) {
+      const station = f.stopStation[f.patternStop[i]!]!, uic = f.stationUic[station]!, time = m[2 * (i - a) + 1]!, hour = Math.floor(time / 60)
+      if (uic < 8500000 || uic >= 8600000) continue
+      const what = `${station} ${line} ${f.stopStation[f.patternStop[i + 1]!]!}`
+      seen.add(`${what} ${time}`)
+      if (hour >= 7 && hour < 18) all.push([what, time])
+      hours.set(station, (hours.get(station) ?? 0) | (hour >= 6 && hour < 20 ? 1 << (hour - 6) : 0))
+    }
+  }
+  return { again: all.filter(([what, time]) => seen.has(`${what} ${time + 60}`)).length / Math.max(1, all.length), stations: hours.size, steady: [...hours.values()].filter((h) => h === (1 << 14) - 1).length }
 }
 
 /** Who stands at which track from when to when, in seconds of the day. A train that turns round is one bar. */

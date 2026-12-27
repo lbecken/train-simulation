@@ -35,6 +35,21 @@ export function Plot({ title, height, count, near, read, rest, keys, lanes, chil
 /** Index of the closest of some points, if one is within reach. */
 export const closest = (points: [number, number][], x: number, y: number, reach = 40) => { let best = -1, d = reach; points.forEach((p, i) => { const e = Math.hypot(p[0] - x, p[1] - y); if (e < d) { d = e; best = i } }); return best }
 
+/** One row per hour, one dot per departure: what repeats becomes a column. */
+export function Grid({ trains, from, to, now, title, keys, read, rest }: { trains: { time: number; group: number }[]; from: number; to: number; now: number; title: string; keys: [string, string][]; read: (minute: number) => string; rest: number }) {
+  const step = (WIDTH - 44) / 60, row = 13, top = 22, x = (m: number) => 40 + m * step, y = (h: number) => top + (h - from + 0.5) * row, minutes = [...new Set(trains.map((t) => t.time % 60))].sort((a, b) => a - b), bottom = top + (to - from) * row
+  return (
+    <Plot title={title} height={bottom + 4} count={minutes.length} keys={keys} read={(i) => read(minutes[i]!)} rest={read(rest)} near={(px) => { let best = -1, d = 14; minutes.forEach((m, i) => { const e = Math.abs(x(m) - px); if (e < d) { d = e; best = i } }); return best }}>
+      {(i) => <>
+        {range(to - from).map((k) => <g key={k}><path d={`M${x(0) - 4},${y(from + k)}H${x(59) + 4}`} class="grid" />{k % 3 === 0 && <text x="0" y={y(from + k) + 4} class="axis">{clockText((from + k) * 60)}</text>}</g>)}
+        {[0, 15, 30, 45].map((m) => <text key={m} x={x(m)} y="11" text-anchor="middle" class="axis">:{String(m).padStart(2, '0')}</text>)}
+        {trains.map((t, k) => <circle key={k} cx={x(t.time % 60)} cy={y(Math.floor(t.time / 60))} r="2.6" class={`${t.group <= 1 ? 'loud' : 'calm'}${i >= 0 && minutes[i] !== t.time % 60 ? ' dim' : ''}`} />)}
+        {now >= from * 60 && now < to * 60 && <path d={`M${x(now % 60)},${y(Math.floor(now / 60)) - 6}V${y(Math.floor(now / 60)) + 6}`} class="now" />}
+      </>}
+    </Plot>
+  )
+}
+
 const turn = (minute: number, r: number, cx: number, cy: number) => { const a = (minute / 60) * 2 * Math.PI; return `${(cx + r * Math.sin(a)).toFixed(1)},${(cy - r * Math.cos(a)).toFixed(1)}` }
 /** Sixty minutes as a dial: arrivals grow inwards, departures outwards. */
 export function Dial({ arrive, leave, minute, title, keys, read, rest }: { arrive: number[]; leave: number[]; minute: number; title: string; keys: [string, string][]; read: (m: number) => string; rest: string }) {

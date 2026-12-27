@@ -1,10 +1,10 @@
 // The pages of the guide in four languages. Numbers come in from the timetable, see facts.ts.
 import type { Language } from '../i18n'
 
-export const PAGES = ['use', 'kinds', 'pulse', 'hubs', 'stagger', 'meets', 'waiting', 'ontime', 'clock', 'einstein', 'alps', 'numbers'] as const
+export const PAGES = ['use', 'kinds', 'why', 'pulse', 'hubs', 'stagger', 'meets', 'waiting', 'ontime', 'clock', 'einstein', 'alps', 'numbers'] as const
 export type PageId = (typeof PAGES)[number]
 /** Topics of the three groups in the list. */
-export const GROUPED: PageId[][] = [['use', 'kinds'], ['pulse', 'hubs', 'stagger', 'meets', 'waiting', 'ontime'], ['clock', 'einstein', 'alps', 'numbers']]
+export const GROUPED: PageId[][] = [['use', 'kinds'], ['why', 'pulse', 'hubs', 'stagger', 'meets', 'waiting', 'ontime'], ['clock', 'einstein', 'alps', 'numbers']]
 
 /** The Italian article before a date: il 26 gennaio, but l’8 marzo. */
 const il = (date: string, usual: string, short: string) => (/^(8|11)\b/.test(date) ? short : usual) + date
@@ -14,7 +14,7 @@ const en = {
   all: 'All topics', close: 'Close the guide', next: 'Next', sources: 'Sources', counted: (date: string) => `Counted from the timetable of ${date}`, noData: 'No trains found for this day', atMinute: (m: string) => `Minute ${m}`,
   names: {
     use: ['Using the simulator', 'Map, time and 3D'], kinds: ['Which train is which', 'IC, IR, RE, S and R'],
-    pulse: ['The heartbeat', 'Why everyone changes trains on the hour'], hubs: ['As fast as necessary', 'Why Zürich to Bern takes 56 minutes'], stagger: ['One after another', 'Staggered departures'], meets: ['Trains that always meet', 'The same places, every hour'], waiting: ['The bus is waiting', 'Trains, buses and boats as one network'], ontime: ['“Always” on time', 'What is behind the reputation'],
+    why: ['Why it works so well', 'Eight reasons at a glance'], pulse: ['The heartbeat', 'Why everyone changes trains on the hour'], hubs: ['As fast as necessary', 'Why Zürich to Bern takes 56 minutes'], stagger: ['One after another', 'Staggered departures'], meets: ['Trains that always meet', 'The same places, every hour'], waiting: ['The bus is waiting', 'Trains, buses and boats as one network'], ontime: ['“Always” on time', 'What is behind the reputation'],
     clock: ['The clock that waits', 'A round in 58.5 seconds'], einstein: ['Einstein and the clocks', 'Bern, 1905'], alps: ['Under the Alps', 'Two ways through the Gotthard'], numbers: ['One day in numbers', 'Counted for the day on the clock'],
   } as Record<PageId, [string, string]>,
   use: {
@@ -24,15 +24,32 @@ const en = {
       ['Vehicles', 'Click any train, bus, tram or boat to see its journey and speed. “Follow” keeps it in the middle.'],
       ['Time', 'Drag along the curve at the bottom to change the time, or click the date to change the day. Time can run 10 or 60 times faster. “Now” returns to Swiss time.'],
       ['3D view', 'The 3D button opens the place you are looking at, with real terrain and vehicles to scale. Drag to move, drag with the right button to turn, scroll to get closer.'],
+      ['At the front', '“Ride at the front” in the panel of a vehicle shows the line ahead, with speed, slope and height. Drag to look around. “Esc” leads outside again.'],
       ['Kinds of transport', 'The list under the clock counts the vehicles on the way right now. Each kind can be switched off.'],
       ['Keys', '“/” goes to the search, “Esc” closes a panel.'],
     ],
+    show: 'Ride at the front from Lucerne to Interlaken',
     note: 'The simulator runs the official timetable for 2027. It does not show live positions or delays, and where a train is between two stops is calculated.',
   },
   kinds: {
     lead: 'The letters say how often a train stops. On the map, each kind has its own colour.',
     rows: ['InterCity and EuroCity link the large cities and stop in few places. TGV, ICE, Railjet and Nightjet count here too.', 'InterRegio trains cover long distances with more stops. The panorama trains (PE) share this colour.', 'RegioExpress trains leave out the small stations.', 'S-Bahn lines form the network around a city and stop almost everywhere.', 'Regio trains stop everywhere, many of them on narrow-gauge mountain railways.'],
     today: 'services', more: 'On a board, the last column is the track. Letters after the number, as in 12 A–C, are the sectors of the platform where a short train stops.', show: 'Open the board of Bern',
+  },
+  why: {
+    lead: 'Eight things work together. This is the first one: the trains leave at the same minutes, all day long.', picture: (place: string) => `All trains leaving ${place}: one row per hour, one dot per train`, far: 'long distance', near: 'regional',
+    goes: (line: string, to: string) => `${line} to ${to}`, probe: (m: string, trains: string, hours: number, of: number) => `Minute ${m}: ${trains}, ${hours === of ? 'every hour' : `in ${hours} of ${of} hours`}`,
+    reasons: (x: { again: string; stations: string; steady: string; km: string; single: string }): [string, string, PageId?][] => [
+      ['Every hour is the same', `Know the minute once, and it holds all day. Between 7:00 and 18:00, ${x.again} of all train departures are repeated exactly one hour later: same line, same next stop. At ${x.steady} of ${x.stations} railway stations, a train leaves in every single hour from 6:00 to 20:00.`],
+      ['Everyone meets at the same time', 'At the large stations, trains from all directions arrive shortly before the hour or the half hour and leave shortly after. Changing takes a few minutes, wherever you are going.', 'pulse'],
+      ['The departures are staggered', 'Trains that meet cannot all leave at once. They follow one another minute by minute, and on the same line the fast train goes before the slow one. Planners even count the 12 seconds a driver needs to react to the green signal.', 'stagger'],
+      ['Trains pass each other at fixed places', `${x.single} of SBB’s ${x.km} kilometres of line have only one track. As the timetable repeats, trains in opposite directions always meet at the same places, so a second track is needed only there.`, 'meets'],
+      ['Buses, trams and boats belong to it', 'They leave when the train has arrived, and one ticket is enough for the whole trip. Small places are part of it: in the federal rules on public transport, a settlement counts from 100 residents.', 'waiting'],
+      ['The timetable comes first', 'Switzerland first decides which connections it wants. Then it builds the track that is missing for them, as fast as necessary and no faster.', 'hubs'],
+      ['Delays are kept from spreading', 'The timetable has reserves. In 2024, 98.7% of connections were kept, but trains do not always wait: one late train should not delay the others. A train from Germany that is 15 minutes late or more can end in Basel, and an SBB train goes on in its place.', 'ontime'],
+      ['The money is there for the long run', 'Since 2016, a federal fund has paid for the railway lines, with no end date. It receives a little over six billion francs a year. Upkeep comes first, new lines second.'],
+    ],
+    show: (place: string) => `Open the board of ${place}`,
   },
   pulse: {
     lead: 'Shortly before the hour, trains arrive from every direction. Shortly after, they all leave again.', arrive: 'arrive', leave: 'leave',
@@ -102,7 +119,7 @@ const de: GuideTexts = {
   all: 'Alle Themen', close: 'Guide schliessen', next: 'Weiter', sources: 'Quellen', counted: (date) => `Gezählt im Fahrplan vom ${date}`, noData: 'Für diesen Tag wurden keine Züge gefunden', atMinute: (m) => `Minute ${m}`,
   names: {
     use: ['Den Simulator bedienen', 'Karte, Zeit und 3D'], kinds: ['Welcher Zug ist das?', 'IC, IR, RE, S und R'],
-    pulse: ['Der Herzschlag', 'Warum alle zur vollen Stunde umsteigen'], hubs: ['So schnell wie nötig', 'Warum Zürich–Bern 56 Minuten dauert'], stagger: ['Einer nach dem anderen', 'Gestaffelte Abfahrten'], meets: ['Züge, die sich immer treffen', 'Jede Stunde am gleichen Ort'], waiting: ['Der Bus wartet schon', 'Zug, Bus und Schiff als ein Netz'], ontime: ['«Immer» pünktlich', 'Was hinter dem Ruf steckt'],
+    why: ['Warum es so gut funktioniert', 'Acht Gründe auf einen Blick'], pulse: ['Der Herzschlag', 'Warum alle zur vollen Stunde umsteigen'], hubs: ['So schnell wie nötig', 'Warum Zürich–Bern 56 Minuten dauert'], stagger: ['Einer nach dem anderen', 'Gestaffelte Abfahrten'], meets: ['Züge, die sich immer treffen', 'Jede Stunde am gleichen Ort'], waiting: ['Der Bus wartet schon', 'Zug, Bus und Schiff als ein Netz'], ontime: ['«Immer» pünktlich', 'Was hinter dem Ruf steckt'],
     clock: ['Die Uhr, die wartet', 'Eine Runde in 58,5 Sekunden'], einstein: ['Einstein und die Uhren', 'Bern, 1905'], alps: ['Unter den Alpen', 'Zwei Wege durch den Gotthard'], numbers: ['Ein Tag in Zahlen', 'Gezählt für den Tag auf der Uhr'],
   },
   use: {
@@ -112,15 +129,32 @@ const de: GuideTexts = {
       ['Fahrzeuge', 'Zug, Bus, Tram oder Schiff anklicken, um Fahrt und Tempo zu sehen. «Folgen» hält das Fahrzeug in der Mitte.'],
       ['Zeit', 'Entlang der Kurve unten ziehen, um die Zeit zu ändern, oder das Datum anklicken für einen anderen Tag. Die Zeit kann 10- oder 60-mal schneller laufen. «Jetzt» führt zurück zur Schweizer Zeit.'],
       ['3D-Ansicht', 'Die 3D-Taste öffnet den Ort in der Kartenmitte, mit echtem Gelände und massstäblichen Fahrzeugen. Ziehen verschiebt, Ziehen mit der rechten Taste dreht, Scrollen bringt näher.'],
+      ['Ganz vorne', '«Vorne mitfahren» im Fenster eines Fahrzeugs zeigt die Strecke voraus, mit Tempo, Neigung und Höhe. Ziehen, um sich umzusehen. «Esc» führt wieder nach draussen.'],
       ['Verkehrsmittel', 'Die Liste unter der Uhr zählt die Fahrzeuge, die gerade unterwegs sind. Jede Art lässt sich ausschalten.'],
       ['Tasten', '«/» springt zur Suche, «Esc» schliesst ein Fenster.'],
     ],
+    show: 'Vorne mitfahren von Luzern nach Interlaken',
     note: 'Der Simulator fährt den offiziellen Fahrplan 2027. Er zeigt keine Live-Positionen und keine Verspätungen. Wo ein Zug zwischen zwei Halten ist, wird berechnet.',
   },
   kinds: {
     lead: 'Die Buchstaben sagen, wie oft ein Zug hält. Auf der Karte hat jede Art ihre eigene Farbe.',
     rows: ['InterCity und EuroCity verbinden die grossen Städte und halten selten. Auch TGV, ICE, Railjet und Nightjet zählen dazu.', 'InterRegio fahren weite Strecken mit mehr Halten. Die Panoramazüge (PE) haben die gleiche Farbe.', 'RegioExpress lassen die kleinen Bahnhöfe aus.', 'S-Bahnen bilden das Netz rund um eine Stadt und halten fast überall.', 'Regio halten überall, viele davon auf schmalspurigen Bergbahnen.'],
     today: 'Fahrten', more: 'Auf der Anzeigetafel steht rechts das Gleis. Buchstaben nach der Zahl, etwa 12 A–C, sind die Sektoren des Perrons, in denen ein kurzer Zug hält.', show: 'Anzeigetafel von Bern öffnen',
+  },
+  why: {
+    lead: 'Acht Dinge greifen ineinander. Das erste zeigt dieses Bild: Die Züge fahren den ganzen Tag zur gleichen Minute.', picture: (place) => `Alle Züge ab ${place}: eine Zeile pro Stunde, ein Punkt pro Zug`, far: 'Fernverkehr', near: 'Regionalverkehr',
+    goes: (line, to) => `${line} nach ${to}`, probe: (m, trains, hours, of) => `Minute ${m}: ${trains}, ${hours === of ? 'jede Stunde' : `in ${hours} von ${of} Stunden`}`,
+    reasons: (x) => [
+      ['Jede Stunde ist gleich', `Wer die Minute einmal kennt, kennt sie für den ganzen Tag. Zwischen 7 und 18 Uhr wiederholen sich ${x.again} aller Zugabfahrten genau eine Stunde später: gleiche Linie, gleicher nächster Halt. An ${x.steady} von ${x.stations} Bahnhöfen fährt von 6 bis 20 Uhr in jeder einzelnen Stunde ein Zug.`],
+      ['Alle treffen sich gleichzeitig', 'In den grossen Bahnhöfen kommen die Züge aus allen Richtungen kurz vor der vollen oder halben Stunde an und fahren kurz danach weiter. Das Umsteigen dauert wenige Minuten, egal wohin die Reise geht.', 'pulse'],
+      ['Die Abfahrten sind gestaffelt', 'Züge, die sich treffen, können nicht alle zugleich abfahren. Sie folgen einander im Minutenabstand, der schnelle vor dem langsamen. Geplant werden sogar die 12 Sekunden, bis das Lokpersonal auf das grüne Signal reagiert.', 'stagger'],
+      ['Züge kreuzen sich an festen Orten', `${x.single} der ${x.km} Streckenkilometer der SBB haben nur ein Gleis. Weil sich der Fahrplan wiederholt, treffen sich Züge in Gegenrichtung immer am gleichen Ort. Nur dort braucht es ein zweites Gleis.`, 'meets'],
+      ['Bus, Tram und Schiff gehören dazu', 'Sie fahren ab, wenn der Zug angekommen ist, und ein Billett genügt für die ganze Reise. Auch kleine Orte sind dabei: In den Regeln des Bundes für den öffentlichen Verkehr zählt eine Siedlung ab 100 Bewohnern als Ortschaft.', 'waiting'],
+      ['Zuerst kommt der Fahrplan', 'Die Schweiz legt zuerst fest, welche Verbindungen sie will. Dann baut sie die Gleise, die dafür fehlen: so schnell wie nötig, nicht schneller.', 'hubs'],
+      ['Verspätungen sollen sich nicht ausbreiten', 'Der Fahrplan enthält Reserven. 2024 klappten 98,7 % der Anschlüsse. Trotzdem warten Züge nicht immer, denn ein verspäteter Zug soll nicht alle anderen aufhalten. Ein Zug aus Deutschland, der 15 Minuten oder mehr verspätet ist, kann in Basel enden, und ein Zug der SBB fährt an seiner Stelle weiter.', 'ontime'],
+      ['Das Geld ist langfristig gesichert', 'Seit 2016 bezahlt ein Fonds des Bundes die Bahnstrecken, ohne Enddatum. Gut sechs Milliarden Franken fliessen pro Jahr hinein. Zuerst kommt der Unterhalt, dann der Ausbau.'],
+    ],
+    show: (place) => `Anzeigetafel von ${place} öffnen`,
   },
   pulse: {
     lead: 'Kurz vor der vollen Stunde kommen die Züge aus allen Richtungen an. Kurz danach fahren alle wieder ab.', arrive: 'kommen an', leave: 'fahren ab',
@@ -189,7 +223,7 @@ const fr: GuideTexts = {
   all: 'Tous les thèmes', close: 'Fermer le guide', next: 'Suivant', sources: 'Sources ', counted: (date) => `Compté dans l’horaire du ${date}`, noData: 'Aucun train trouvé pour ce jour', atMinute: (m) => `Minute ${m}`,
   names: {
     use: ['Utiliser le simulateur', 'Carte, temps et 3D'], kinds: ['Quel train est-ce ?', 'IC, IR, RE, S et R'],
-    pulse: ['Le battement de cœur', 'Pourquoi tout le monde change à l’heure pile'], hubs: ['Aussi vite que nécessaire', 'Pourquoi Zurich–Berne dure 56 minutes'], stagger: ['L’un après l’autre', 'Les départs échelonnés'], meets: ['Les trains qui se croisent toujours', 'Aux mêmes endroits, chaque heure'], waiting: ['Le bus attend déjà', 'Trains, bus et bateaux en un seul réseau'], ontime: ['« Toujours » à l’heure', 'Ce qu’il y a derrière la réputation'],
+    why: ['Pourquoi ça marche si bien', 'Huit raisons en bref'], pulse: ['Le battement de cœur', 'Pourquoi tout le monde change à l’heure pile'], hubs: ['Aussi vite que nécessaire', 'Pourquoi Zurich–Berne dure 56 minutes'], stagger: ['L’un après l’autre', 'Les départs échelonnés'], meets: ['Les trains qui se croisent toujours', 'Aux mêmes endroits, chaque heure'], waiting: ['Le bus attend déjà', 'Trains, bus et bateaux en un seul réseau'], ontime: ['« Toujours » à l’heure', 'Ce qu’il y a derrière la réputation'],
     clock: ['L’horloge qui attend', 'Un tour en 58,5 secondes'], einstein: ['Einstein et les horloges', 'Berne, 1905'], alps: ['Sous les Alpes', 'Deux chemins à travers le Gothard'], numbers: ['Une journée en chiffres', 'Comptée pour le jour affiché'],
   },
   use: {
@@ -199,9 +233,11 @@ const fr: GuideTexts = {
       ['Véhicules', 'Cliquez sur un train, un bus, un tram ou un bateau pour voir son trajet et sa vitesse. « Suivre » le garde au centre.'],
       ['Temps', 'Glissez le long de la courbe en bas pour changer l’heure, ou cliquez sur la date pour changer de jour. Le temps peut passer 10 ou 60 fois plus vite. « Maintenant » revient à l’heure suisse.'],
       ['Vue 3D', 'Le bouton 3D ouvre l’endroit au centre de la carte, avec le vrai relief et des véhicules à l’échelle. Glissez pour vous déplacer, glissez avec le bouton droit pour tourner, faites défiler pour vous approcher.'],
+      ['À l’avant', '« Voyager à l’avant », dans le panneau d’un véhicule, montre la ligne devant lui, avec la vitesse, la déclivité et l’altitude. Glissez pour regarder autour. « Esc » ramène à l’extérieur.'],
       ['Moyens de transport', 'La liste sous l’horloge compte les véhicules en route en ce moment. Chaque catégorie peut être masquée.'],
       ['Touches', '« / » va à la recherche, « Esc » ferme un panneau.'],
     ],
+    show: 'Voyager à l’avant de Lucerne à Interlaken',
     note: 'Le simulateur suit l’horaire officiel 2027. Il ne montre ni positions en direct ni retards, et la position d’un train entre deux arrêts est calculée.',
   },
   kinds: {
@@ -209,9 +245,24 @@ const fr: GuideTexts = {
     rows: ['InterCity et EuroCity relient les grandes villes et s’arrêtent peu. TGV, ICE, Railjet et Nightjet en font aussi partie.', 'Les InterRegio parcourent de longues distances avec plus d’arrêts. Les trains panoramiques (PE) ont la même couleur.', 'Les RegioExpress sautent les petites gares.', 'Les S-Bahn et RER forment le réseau autour d’une ville et s’arrêtent presque partout.', 'Les Regio s’arrêtent partout, souvent sur des lignes de montagne à voie étroite.'],
     today: 'courses', more: 'Sur un tableau, la voie est indiquée à droite. Les lettres après le chiffre, comme 12 A–C, sont les secteurs du quai où s’arrête un train court.', show: 'Ouvrir le tableau de Berne',
   },
+  why: {
+    lead: 'Huit éléments fonctionnent ensemble. Cette image montre le premier : les trains partent aux mêmes minutes, toute la journée.', picture: (place) => `Tous les trains au départ de ${place} : une ligne par heure, un point par train`, far: 'grandes lignes', near: 'trafic régional',
+    goes: (line, to) => `${line} pour ${to}`, probe: (m, trains, hours, of) => `Minute ${m} : ${trains}, ${hours === of ? 'chaque heure' : `dans ${hours} heures sur ${of}`}`,
+    reasons: (x) => [
+      ['Toutes les heures se ressemblent', `Il suffit de connaître la minute une fois, elle vaut toute la journée. Entre 7 h et 18 h, ${x.again} des départs de trains se répètent exactement une heure plus tard : même ligne, même arrêt suivant. Dans ${x.steady} gares sur ${x.stations}, un train part à chaque heure de 6 h à 20 h.`],
+      ['Tout le monde se retrouve en même temps', 'Dans les grandes gares, les trains de toutes les directions arrivent peu avant l’heure ou la demi-heure et repartent peu après. Changer de train prend quelques minutes, quelle que soit la destination.', 'pulse'],
+      ['Les départs sont échelonnés', 'Des trains qui se retrouvent ne peuvent pas tous partir à la fois. Ils se suivent minute après minute, le rapide avant le lent. On compte même les 12 secondes qu’il faut au mécanicien pour réagir au signal vert.', 'stagger'],
+      ['Les trains se croisent à des endroits fixes', `Sur les ${x.km} kilomètres de lignes des CFF, ${x.single} n’ont qu’une voie. Comme l’horaire se répète, les trains de sens opposé se croisent toujours aux mêmes endroits. C’est seulement là qu’il faut une deuxième voie.`, 'meets'],
+      ['Bus, trams et bateaux en font partie', 'Ils partent quand le train est arrivé, et un seul billet suffit pour tout le voyage. Les petits lieux comptent aussi : dans les règles fédérales sur les transports publics, une localité existe dès 100 habitants.', 'waiting'],
+      ['L’horaire vient en premier', 'La Suisse décide d’abord des correspondances qu’elle veut. Ensuite, elle construit les voies qui manquent, aussi vite que nécessaire et pas plus.', 'hubs'],
+      ['On évite que les retards se propagent', 'L’horaire contient des réserves. En 2024, 98,7 % des correspondances ont été assurées, mais les trains n’attendent pas toujours : un train en retard ne doit pas retarder les autres. Un train venant d’Allemagne avec 15 minutes de retard ou plus peut s’arrêter à Bâle, et un train des CFF continue à sa place.', 'ontime'],
+      ['L’argent est assuré à long terme', 'Depuis 2016, un fonds fédéral paie les lignes ferroviaires, sans date de fin. Il reçoit un peu plus de six milliards de francs par an. L’entretien passe avant les nouvelles lignes.'],
+    ],
+    show: (place) => `Ouvrir le tableau de ${place}`,
+  },
   pulse: {
     lead: 'Peu avant l’heure pile, les trains arrivent de toutes les directions. Peu après, tous repartent.', arrive: 'arrivent', leave: 'partent',
-    probe: (m, a, l) => `Minute ${m} : ${a} arrivent, ${l} partent`, picture: 'Trains grandes lignes entre 7 h et 19 h selon la minute',
+    probe: (m, a, l) => `Minute ${m} : ${a} arrivent, ${l} partent`, picture: 'Trains grandes lignes entre 7 h et 19 h selon la minute',
     body: (x) => [
       `À ${x.station}, ${x.before} trains grandes lignes sur ${x.arrivals} arrivent dans les dix minutes avant l’heure ou la demi-heure, et ${x.after} sur ${x.departures} partent dans les dix minutes qui suivent. Entre-temps, tout le monde change de train, et une courte attente suffit pour toutes les directions.`,
       'Les planificateurs appellent une telle gare un nœud. Comme les nœuds battent ensemble, une correspondance qui fonctionne dans l’un fonctionne aussi dans le suivant.',
@@ -219,7 +270,7 @@ const fr: GuideTexts = {
     show: (place, time) => `Observer ${place} dès ${time}`,
   },
   hubs: {
-    lead: 'Un train doit seulement être assez rapide pour atteindre le prochain rendez-vous des trains.', picture: 'Train direct le plus rapide entre 7 h et 19 h, en minutes', within: 'jusqu’à une heure', beyond: 'plus long', probe: (a, b, m) => `${a}–${b} : ${m} minutes`,
+    lead: 'Un train doit seulement être assez rapide pour atteindre le prochain rendez-vous des trains.', picture: 'Train direct le plus rapide entre 7 h et 19 h, en minutes', within: 'jusqu’à une heure', beyond: 'plus long', probe: (a, b, m) => `${a}–${b} : ${m} minutes`,
     body: (x) => [
       `Zurich–Berne dure ${x.zb} minutes, Berne–Bâle ${x.bb} et Bâle–Zurich ${x.zs}. Un peu moins d’une heure, c’est arriver juste avant l’heure suivante, à temps pour toutes les correspondances. Avec dix minutes de plus, elles seraient toutes parties.`,
       'La Suisse a donc construit ce dont l’horaire avait besoin. La nouvelle ligne entre Mattstetten et Rothrist a ouvert en décembre 2004 et a fait passer Zurich–Berne sous l’heure. Le principe du programme Rail 2000 : aussi vite que nécessaire, pas aussi vite que possible.'],
@@ -276,7 +327,7 @@ const it: GuideTexts = {
   all: 'Tutti i temi', close: 'Chiudere la guida', next: 'Avanti', sources: 'Fonti', counted: (date) => `Contato nell’orario ${il(date, 'del ', 'dell’')}`, noData: 'Nessun treno trovato per questo giorno', atMinute: (m) => `Minuto ${m}`,
   names: {
     use: ['Usare il simulatore', 'Mappa, tempo e 3D'], kinds: ['Che treno è?', 'IC, IR, RE, S e R'],
-    pulse: ['Il battito del cuore', 'Perché tutti cambiano treno all’ora esatta'], hubs: ['Veloce quanto serve', 'Perché Zurigo–Berna dura 56 minuti'], stagger: ['Uno dopo l’altro', 'Partenze scaglionate'], meets: ['Treni che si incontrano sempre', 'Negli stessi luoghi, ogni ora'], waiting: ['L’autobus aspetta già', 'Treni, autobus e battelli in un’unica rete'], ontime: ['«Sempre» puntuali', 'Che cosa c’è dietro la fama'],
+    why: ['Perché funziona così bene', 'Otto ragioni in breve'], pulse: ['Il battito del cuore', 'Perché tutti cambiano treno all’ora esatta'], hubs: ['Veloce quanto serve', 'Perché Zurigo–Berna dura 56 minuti'], stagger: ['Uno dopo l’altro', 'Partenze scaglionate'], meets: ['Treni che si incontrano sempre', 'Negli stessi luoghi, ogni ora'], waiting: ['L’autobus aspetta già', 'Treni, autobus e battelli in un’unica rete'], ontime: ['«Sempre» puntuali', 'Che cosa c’è dietro la fama'],
     clock: ['L’orologio che aspetta', 'Un giro in 58,5 secondi'], einstein: ['Einstein e gli orologi', 'Berna, 1905'], alps: ['Sotto le Alpi', 'Due vie attraverso il San Gottardo'], numbers: ['Un giorno in cifre', 'Contato per il giorno mostrato'],
   },
   use: {
@@ -286,15 +337,32 @@ const it: GuideTexts = {
       ['Veicoli', 'Cliccare su un treno, autobus, tram o battello per vederne il viaggio e la velocità. «Seguire» lo tiene al centro.'],
       ['Tempo', 'Trascinare lungo la curva in basso per cambiare l’ora, o cliccare sulla data per cambiare giorno. Il tempo può scorrere 10 o 60 volte più veloce. «Adesso» riporta all’ora svizzera.'],
       ['Vista 3D', 'Il pulsante 3D apre il luogo al centro della mappa, con il rilievo reale e i veicoli in scala. Trascinare per spostarsi, trascinare con il tasto destro per girare, scorrere per avvicinarsi.'],
+      ['Davanti', '«Viaggiare davanti», nel pannello di un veicolo, mostra la linea che ha davanti, con velocità, pendenza e altitudine. Trascinare per guardarsi intorno. «Esc» riporta all’esterno.'],
       ['Mezzi di trasporto', 'L’elenco sotto l’orologio conta i veicoli in viaggio in questo momento. Ogni tipo si può nascondere.'],
       ['Tasti', '«/» porta alla ricerca, «Esc» chiude un pannello.'],
     ],
+    show: 'Viaggiare davanti da Lucerna a Interlaken',
     note: 'Il simulatore segue l’orario ufficiale 2027. Non mostra posizioni in tempo reale né ritardi, e la posizione di un treno tra due fermate è calcolata.',
   },
   kinds: {
     lead: 'Le lettere dicono quante volte un treno si ferma. Sulla mappa ogni tipo ha il suo colore.',
     rows: ['InterCity ed EuroCity collegano le grandi città e fermano poco. Anche TGV, ICE, Railjet e Nightjet contano qui.', 'Gli InterRegio percorrono lunghe distanze con più fermate. I treni panoramici (PE) hanno lo stesso colore.', 'I RegioExpress saltano le stazioni piccole.', 'Le linee S-Bahn formano la rete attorno a una città e fermano quasi ovunque.', 'I Regio fermano ovunque, molti su ferrovie di montagna a scartamento ridotto.'],
     today: 'corse', more: 'Sul tabellone il binario è indicato a destra. Le lettere dopo il numero, come 12 A–C, sono i settori del marciapiede dove si ferma un treno corto.', show: 'Aprire il tabellone di Berna',
+  },
+  why: {
+    lead: 'Otto elementi lavorano insieme. Questa immagine mostra il primo: i treni partono agli stessi minuti, tutto il giorno.', picture: (place) => `Tutti i treni in partenza da ${place}: una riga per ora, un punto per treno`, far: 'lunga percorrenza', near: 'traffico regionale',
+    goes: (line, to) => `${line} per ${to}`, probe: (m, trains, hours, of) => `Minuto ${m}: ${trains}, ${hours === of ? 'ogni ora' : `in ${hours} ore su ${of}`}`,
+    reasons: (x) => [
+      ['Ogni ora è uguale', `Basta conoscere il minuto una volta, e vale tutto il giorno. Tra le 7 e le 18, il ${x.again} delle partenze dei treni si ripete esattamente un’ora dopo: stessa linea, stessa fermata successiva. In ${x.steady} stazioni su ${x.stations} parte un treno in ogni singola ora dalle 6 alle 20.`],
+      ['Tutti si incontrano nello stesso momento', 'Nelle grandi stazioni i treni da tutte le direzioni arrivano poco prima dell’ora o della mezz’ora e ripartono poco dopo. Cambiare treno richiede pochi minuti, qualunque sia la destinazione.', 'pulse'],
+      ['Le partenze sono scaglionate', 'I treni che si incontrano non possono partire tutti insieme. Si seguono minuto dopo minuto, il veloce prima del lento. Si contano perfino i 12 secondi che servono al macchinista per reagire al segnale verde.', 'stagger'],
+      ['I treni si incrociano in luoghi fissi', `Dei ${x.km} chilometri di linee delle FFS, ${x.single} hanno un solo binario. Poiché l’orario si ripete, i treni in direzioni opposte si incontrano sempre negli stessi luoghi. Solo lì serve un secondo binario.`, 'meets'],
+      ['Autobus, tram e battelli ne fanno parte', 'Partono quando il treno è arrivato, e un solo biglietto basta per tutto il viaggio. Contano anche i luoghi piccoli: nelle regole federali sui trasporti pubblici una località è tale da 100 abitanti.', 'waiting'],
+      ['Prima viene l’orario', 'La Svizzera decide prima quali coincidenze vuole. Poi costruisce i binari che mancano: veloce quanto serve, non di più.', 'hubs'],
+      ['Si evita che i ritardi si propaghino', 'L’orario contiene riserve. Nel 2024 è riuscito il 98,7 % delle coincidenze, ma i treni non aspettano sempre: un treno in ritardo non deve rallentare gli altri. Un treno dalla Germania con 15 minuti di ritardo o più può terminare a Basilea, e un treno delle FFS prosegue al suo posto.', 'ontime'],
+      ['Il denaro è assicurato a lungo termine', 'Dal 2016 un fondo federale paga le linee ferroviarie, senza data di scadenza. Riceve poco più di sei miliardi di franchi all’anno. Prima viene la manutenzione, poi le nuove linee.'],
+    ],
+    show: (place) => `Aprire il tabellone di ${place}`,
   },
   pulse: {
     lead: 'Poco prima dell’ora esatta i treni arrivano da ogni direzione. Poco dopo ripartono tutti.', arrive: 'arrivano', leave: 'partono',
@@ -362,6 +430,7 @@ export const GUIDE: Record<Language, GuideTexts> = { en, de, fr, it }
 
 /** Where the facts that are not in the timetable come from. */
 export const SOURCES: Partial<Record<PageId, [string, string][]>> = {
+  why: [['SBB: network', 'https://reporting.sbb.ch/en/infrastructures'], ['Swissinfo: planning', 'https://www.swissinfo.ch/eng/democracy/the-swiss-timetable-is-due-to-meticulous-planning/34102496'], ['The Local: connections', 'https://www.thelocal.ch/20250210/what-is-the-secret-behind-the-famous-punctuality-of-swiss-trains'], ['SRF: waiting', 'https://www.srf.ch/news/schweiz/sbb-die-puenktlichste-bahn-europas'], ['t-online: Basel', 'https://www.t-online.de/mobilitaet/aktuelles/id_100221356/deutsche-bahn-verspaetungen-in-der-schweiz-sorgen-fuer-aerger.html'], ['Federal Office of Transport: rail fund', 'https://www.bav.admin.ch/dam/de/sd-web/tlkcmJtKrVZO/faktenblatt-bif-d.pdf'], ['Passenger transport ordinance, Art. 5', 'https://res.cloudinary.com/adminch/image/private/s--8afGErnz--/v1730778302/Bundespublikationen/745-11d.pdf']],
   pulse: [['Swiss Federal Council, 19 March 1982', 'https://entscheidsuche.ch/docs/CH_VB/CH_VB_001_81-536_1982-03-19.pdf']],
   hubs: [['Wikipedia: Rail 2000', 'https://en.wikipedia.org/wiki/Rail_2000'], ['Swissinfo', 'https://www.swissinfo.ch/eng/archive-banking-fintech/railway-revolution/4663002']],
   stagger: [['SBB Open Data', 'https://data.sbb.ch']],

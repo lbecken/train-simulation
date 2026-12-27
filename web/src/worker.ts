@@ -109,6 +109,8 @@ const calls = {
   scene: (q: SceneRequest) => scene(q, fleets, rails!, land),
   ropes: (q: Pick<SceneRequest, 'origin' | 'centre' | 'reach'>) => ropes(q, fleets, land),
   /** Pictures of the guide. */
+  leaving: (uic: number, day: number) => facts.leaving(fleets[0]!, uic, day),
+  rhythm: (day: number) => facts.rhythm(fleets[0]!, day),
   pulse: (uic: number, day: number) => facts.pulse(fleets[0]!, uic, day),
   stands: (uic: number, day: number, from: number, to: number) => facts.stands(fleets[0]!, uic, day, from, to),
   departureSeconds: () => facts.departureSeconds(fleets[0]!),

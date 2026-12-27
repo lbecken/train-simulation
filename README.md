@@ -16,8 +16,9 @@ Every train, tram, bus, boat and cable car in Switzerland, moving on its real ro
   sea level and the next stop. Drag to look around.
 - **Boards:** departures, arrivals and local transport for every stop, with platforms.
 - **Any vehicle:** route, stops, calculated speed and, for SBB trains, the planned formation.
-- **Guide:** why trains arrive before the hour and leave after it, why departures are staggered, where trains always
-  meet, how punctual they really are. Its diagrams are counted from the timetable, with examples to watch on the map.
+- **Guide:** eight reasons why the system works so well, each with an example from the timetable: trains that leave at
+  the same minutes all day, staggered departures, trains that always meet at the same place, buses that wait for the
+  train. Also the station clock, Einstein in Bern, the Gotthard and a day in numbers.
 - **Time control:** live Swiss time, any day of the timetable, 1×, 10× or 60×.
 - **Day and night** follow the sun. English, German, French and Italian.
 
@@ -52,7 +53,7 @@ The timetable data is in the repository, so nothing else is needed. A link can o
 station and the 3D view: `?at=2027-01-12T10:28&station=8507000&view=3d`.
 `?at=2027-01-12T10:31&train=865&view=cab` rides at the front of a train by its number. With
 `&look=7.4335,46.9478,110,60,72` it also sets the camera: longitude, latitude, distance in metres, direction
-and tilt in degrees. `?guide=pulse` opens a page of the guide.
+and tilt in degrees. `?guide=why` opens a page of the guide.
 
 The 3D view loads terrain, photo and buildings from swisstopo while you look around, about 20 to 30 MB for a
 big city. Slow devices get a simpler picture by themselves; `&quality=low` starts without shadows.

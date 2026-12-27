@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
 import { describe, expect, test } from 'vitest'
 import * as facts from '../src/guide/facts'
-import { city, HUBS, LINKS, NODES, summerday, UIC, VALLEYS, workday } from '../src/guide/plan'
+import { city, HUBS, LINKS, NODES, summerday, TOWNS, UIC, VALLEYS, workday } from '../src/guide/plan'
 import { GROUPED, GUIDE, PAGES, SOURCES } from '../src/guide/texts'
 import { LANGUAGES } from '../src/i18n'
 import { Fleet } from '../src/sim'
@@ -25,7 +25,7 @@ describe('texts', () => {
     expect([...GROUPED.flat()].sort()).toEqual([...PAGES].sort())
     const shape = (x: unknown): unknown => (typeof x === 'string' ? (expect(x.trim()).not.toBe(''), 'text') : typeof x === 'function' ? 'function' : Array.isArray(x) ? x.map(shape) : Object.fromEntries(Object.entries(x as object).map(([k, v]) => [k, shape(v)])))
     for (const l of LANGUAGES) expect(shape(GUIDE[l]), l).toEqual(shape(GUIDE.en))
-    for (const l of LANGUAGES) for (const p of [...HUBS, ...NODES, ...VALLEYS]) expect(city(p, l)).not.toBe(p)
+    for (const l of LANGUAGES) for (const p of [...HUBS, ...NODES, ...VALLEYS, ...TOWNS]) expect(city(p, l)).not.toBe(p)
     for (const l of Object.values(SOURCES).flat()) expect(l![1]).toMatch(/^https:\/\//)
   })
 })
@@ -42,6 +42,17 @@ describe('claims', () => {
     expect(l.every((x) => x.minutes > 0)).toBe(true)
     expect(l[0]!.minutes).toBe(56) // the subtitle of the page says so
     for (const x of l.slice(0, 3)) { expect(x.minutes).toBeGreaterThan(50); expect(x.minutes).toBeLessThan(60) }
+  })
+  test('most departures are repeated an hour later, and most stations have a train in every hour', () => {
+    const r = facts.rhythm(rail, day)
+    expect(r.again).toBeGreaterThan(0.85); expect(r.again).toBeLessThan(1)
+    expect(r.stations).toBeGreaterThan(1500); expect(r.steady / r.stations).toBeGreaterThan(0.85)
+    // the picture shows columns: nearly all trains leave at a minute that is used at least ten times
+    for (const t of TOWNS) { const l = facts.leaving(rail, UIC[t], day), n = new Map<number, number>(); for (const x of l) n.set(x.time % 60, (n.get(x.time % 60) ?? 0) + 1); expect(l.length, t).toBeGreaterThan(100); expect(l.filter((x) => n.get(x.time % 60)! >= 10).length / l.length, t).toBeGreaterThan(0.85) }
+  })
+  test('on the way from Lucerne to Interlaken a train waits for another one in a station', () => {
+    const g = facts.graph(rail, UIC.lucerne, UIC.interlaken, day, 10 * 3600, 12 * 3600)
+    expect(g.meets.some(([sec, , key]) => rail.info(key, day, sec).standing)).toBe(true)
   })
   test('trains between Lucerne and Interlaken meet at the same places every hour', () => {
     const g = facts.graph(rail, UIC.lucerne, UIC.interlaken, day, 9 * 3600, 13 * 3600), key = (m: [number, number, number]) => `${Math.round((m[0] % 3600) / 60)} ${Math.round(m[1])}`

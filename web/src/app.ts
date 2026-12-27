@@ -80,7 +80,7 @@ export const stationOf = (uic: number) => stations.find((h) => h.uic === uic)
 export const openGuide = (page: string | null = null) => { s.guide.value = { page, open: true } }
 export const closeGuide = () => { s.guide.value = null }
 
-export interface Demo { /** Seconds since the first day, or the present if missing. */ time?: number; speed?: number; /** A place and how close, or the whole country if missing. */ at?: { x: number; y: number }; zoom?: number; look?: number[]; key?: number; follow?: boolean }
+export interface Demo { /** Seconds since the first day, or the present if missing. */ time?: number; speed?: number; /** A place and how close, or the whole country if missing. */ at?: { x: number; y: number }; zoom?: number; look?: number[]; key?: number; follow?: boolean; /** Ride at the front of the vehicle. */ cab?: boolean }
 /** Plays an example of the guide: sets the clock, clears the map and goes there. The guide stays in front. */
 export async function play(d: Demo) {
   if (s.guide.value) s.guide.value = { ...s.guide.value, open: true }
@@ -88,6 +88,7 @@ export async function play(d: Demo) {
   setClock((c) => { if (d.time === undefined) c.goLive(); else { c.jump(d.time); c.setSpeed(d.speed ?? 1) } })
   s.cab.value = false; s.follow.value = false; s.station.value = null; s.board.value = null
   s.vehicle.value = d.key === undefined ? null : await ask('vehicle', d.key, s.run.clock.now())
+  if (d.cab) return ride(true)
   if (d.look) return showIn3d(d.look)
   const at = d.at ?? (s.vehicle.value?.visible ? s.vehicle.value : null)
   if (at) showOnMap(at, d.zoom ?? 14); else showCountry()

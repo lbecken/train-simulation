@@ -138,13 +138,14 @@ All of these are free, and the web layers load in a browser without a key.
 
 ## The guide
 
-Built: twelve pages in four languages, opened from the start panel, the book button or a link such as `?guide=pulse`.
+Built: thirteen pages in four languages, opened from the start panel, the book button or a link such as `?guide=pulse`.
 The diagrams are counted from the timetable of the day named below them, and most pages have a button that sets
 clock, speed and map to a real example. The tests check the claims against the timetable.
 
 | Page | Shown with |
 |---|---|
 | Using the simulator, Which train is which | Map, time and 3D; IC, IR, RE, S and R with their colours and the number of services |
+| Why it works so well | Eight reasons, each leading to its page. The picture shows every train of a day leaving Thun, Wil, Yverdon or Bellinzona: one row per hour, so what repeats becomes a column. 92% of all train departures between 7:00 and 18:00 are repeated exactly one hour later, and 93% of the stations have a train in every hour from 6:00 to 20:00 |
 | The heartbeat | Arrivals and departures round the clock face for Bern, Zürich, Basel, Olten, Winterthur and St. Gallen |
 | As fast as necessary | Quickest direct trains between the hubs: Zürich to Bern in 56 minutes, just under the hour |
 | One after another (staggered departures) | Trains at the platforms of Zürich HB from 7:50 to 8:15, and the planned second of 6,642 departures |

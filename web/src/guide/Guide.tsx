@@ -11,9 +11,9 @@ import { colourOf } from '../palette'
 import { latToY, lonToX } from '../sim'
 import * as s from '../store'
 import { Button, Icon, Line } from '../ui/parts'
-import { Climb, Dial, Dots, Hubs, Hundred, Ring, Seconds, Strokes, WIDTH } from './charts'
+import { Climb, Dial, Dots, Grid, Hubs, Hundred, Ring, Seconds, Strokes, WIDTH } from './charts'
 import type { Event } from './facts'
-import { city, HUBS, LINKS, NODES, summerday, UIC, VALLEYS, workday, type Place } from './plan'
+import { city, HUBS, LINKS, NODES, summerday, TOWNS, UIC, VALLEYS, workday, type Place } from './plan'
 import { GROUPED, GUIDE, PAGES, SOURCES, type PageId } from './texts'
 
 const g = () => GUIDE[language.value]
@@ -59,9 +59,19 @@ const Page = ({ lead, children, show, day }: { lead: string; children?: Componen
 const Choice = ({ places, chosen, onChoose }: { places: Place[]; chosen: Place; onChoose: (p: Place) => void }) =>
   <div class="chips" role="group">{places.map((p) => <button key={p} type="button" aria-pressed={p === chosen} onClick={() => onChoose(p)}>{city(p, language.value)}</button>)}</div>
 
+/** At the front of a train between Lucerne and Interlaken that is about to wait in a station until another one has come in beside it. */
+async function oncoming(): Promise<Demo | null> {
+  const day = usual.value, line = await ask('graph', UIC.lucerne, UIC.interlaken, day, 10 * 3600, 12 * 3600)
+  for (const [sec, , key] of line.meets.sort((a, b) => a[0] - b[0])) {
+    const time = day * DAY + Math.round(sec)
+    if ((await ask('vehicle', key, time)).standing) return { time: time - 110, key, cab: true }
+  }
+  return null
+}
+
 function Using() {
   const own = g().use
-  return <Page lead={own.lead}><dl class="howto">{own.items.map(([name, what]) => <div key={name}><dt>{name}</dt><dd>{what}</dd></div>)}</dl><p class="notice">{own.note}</p></Page>
+  return <Page lead={own.lead} show={<Show label={own.show} demo={oncoming} />}><dl class="howto">{own.items.map(([name, what]) => <div key={name}><dt>{name}</dt><dd>{what}</dd></div>)}</dl><p class="notice">{own.note}</p></Page>
 }
 
 function Kinds() {
@@ -70,6 +80,26 @@ function Kinds() {
     <Page lead={own.lead} day={day} show={<Button label={own.show} class="wide strong show" onClick={() => { const h = stationOf(UIC.bern); if (h) openStation(h) }}>{own.show}</Button>}>
       <ul class="kinds">{['IC', 'IR', 'RE', 'S', 'R'].map((letters, i) => <li key={letters}><Line line={letters} cat="" group={i} /><p>{own.rows[i]}{n && <small>{number(n.groups[i]!)} {own.today}</small>}</p></li>)}</ul>
       <p class="body">{own.more}</p>
+    </Page>
+  )
+}
+
+const FROM = 6, TO = 21
+function Reasons() {
+  const own = g().why, l = language.value, day = usual.value, [at, choose] = useState<Place>('thun')
+  const r = useAnswer(() => ask('rhythm', day), [day]), a = useAnswer(() => ask('leaving', UIC[at], day).then((trains) => ({ trains, place: at })), [at, day]), name = city(a?.place ?? at, l)
+  const hours = (m: number) => new Set(a!.trains.filter((x) => x.time % 60 === m).map((x) => Math.floor(x.time / 60))).size
+  const read = (m: number) => {
+    const n = new Map<string, number>()
+    for (const x of a!.trains) if (x.time % 60 === m) { const what = own.goes(x.line, x.to); n.set(what, (n.get(what) ?? 0) + 1) }
+    return own.probe(String(m).padStart(2, '0'), [...n].sort((p, q) => q[1] - p[1]).slice(0, 2).map(([what]) => what).join(', '), hours(m), TO - FROM)
+  }
+  const steady = a?.trains.filter((x) => x.group <= 1).map((x) => x.time % 60).sort((p, q) => hours(q) - hours(p) || p - q)[0] ?? 0
+  return (
+    <Page lead={own.lead} day={day} show={<Button label={own.show(city(at, l))} class="wide strong show" onClick={() => { const h = stationOf(UIC[at]); if (h) openStation(h) }}>{own.show(city(at, l))}</Button>}>
+      <Choice places={TOWNS} chosen={at} onChoose={choose} />
+      {a && <Grid trains={a.trains} from={FROM} to={TO} now={nowOn(day) / 60} title={own.picture(name)} keys={[[own.far, 'loud'], [own.near, 'calm']]} read={read} rest={steady} />}
+      {r && <ol class="reasons">{own.reasons({ again: percent(r.again * 100), stations: number(r.stations), steady: number(r.steady), km: number(3258), single: number(1344) }).map(([title, what, page]) => <li key={title}><h3>{title}</h3><p>{what}</p>{page && <button type="button" class="toward" onClick={() => openGuide(page)}>{g().names[page][0]}<Icon name="forward" /></button>}</li>)}</ol>}
     </Page>
   )
 }
@@ -230,7 +260,7 @@ function InNumbers() {
   )
 }
 
-const VIEWS: Record<PageId, () => ComponentChildren> = { use: Using, kinds: Kinds, pulse: Heartbeat, hubs: Knots, stagger: Staggered, meets: Meeting, waiting: Waiting, ontime: OnTime, clock: StationClock, einstein: Einstein, alps: Alps, numbers: InNumbers }
+const VIEWS: Record<PageId, () => ComponentChildren> = { use: Using, kinds: Kinds, why: Reasons, pulse: Heartbeat, hubs: Knots, stagger: Staggered, meets: Meeting, waiting: Waiting, ontime: OnTime, clock: StationClock, einstein: Einstein, alps: Alps, numbers: InNumbers }
 
 export function Guide() {
   const page = s.guide.value?.page, id = PAGES.find((p) => p === page), View = id && VIEWS[id], title = useRef<HTMLHeadingElement>(null), first = useRef(true)
