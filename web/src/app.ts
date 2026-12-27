@@ -78,9 +78,10 @@ export function openStation(h: Hit, fly = true) {
 }
 export async function openVehicle(key: number, fly = true) {
   const v = await ask('vehicle', key, s.run.clock.now())
-  s.follow.value = false
+  // in 3D a train is out of sight in seconds, so the camera goes along at once
+  s.follow.value = s.three.value === 'on' && v.visible
   s.vehicle.value = v
-  if (fly && v.visible) goTo(v, 11)
+  if (fly && v.visible && !s.follow.value) goTo(v, 11)
 }
 export const closeVehicle = () => { s.vehicle.value = null; s.follow.value = false }
 export const closeStation = () => { s.station.value = null; s.board.value = null }

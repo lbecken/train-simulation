@@ -7,7 +7,7 @@ import type { Land } from './land'
 export const enum Structure { Ground, Bridge, Tunnel, Gallery }
 const enum Kind { Rail, Tram, Metro, Funicular }
 interface Index { wide: number; high: number; tiles: Record<string, [number, number]> }
-export interface Mesh { position: Float32Array; normal: Float32Array; uv?: Float32Array; index: Uint32Array }
+export interface Mesh { position: Float32Array; normal: Float32Array; uv?: Float32Array; index: Uint32Array; /** Pieces of a big mesh: first index, number, middle x, y, z and radius of each. */ parts?: Float64Array }
 export interface TrackTile { key: string; lon: number; lat: number; bed: Mesh; rails: Mesh; concrete: Mesh; platforms: Mesh; masts: Float32Array; wires: Float32Array }
 
 /** A smoothed centre line: x, y in the flat grid of geo.ts, z in metres. */
@@ -21,6 +21,20 @@ class Builder {
   p: number[] = []; n: number[] = []; t: number[] = []; i: number[] = []
   vertex(x: number, y: number, z: number, nx: number, ny: number, nz: number, u = 0, v = 0) { this.p.push(x, y, z); this.n.push(nx, ny, nz); this.t.push(u, v); return this.p.length / 3 - 1 }
   quad(a: number, b: number, c: number, d: number) { this.i.push(a, b, c, a, c, d) }
+  /** Sorts the triangles into squares of 500 m, so that only pieces in view are drawn. */
+  pieces(uv: boolean): Mesh {
+    const { p, i } = this, cells = new Map<string, number[]>(), parts: number[] = [], index = new Uint32Array(i.length)
+    for (let k = 0; k < i.length; k += 3) { const v = i[k]! * 3, c = `${Math.floor(p[v]! / 500)},${Math.floor(p[v + 1]! / 500)}`; let list = cells.get(c); if (!list) cells.set(c, (list = [])); list.push(i[k]!, i[k + 1]!, i[k + 2]!) }
+    let at = 0
+    for (const list of cells.values()) {
+      const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]
+      for (const v of list) for (let a = 0; a < 3; a++) { const x = p[3 * v + a]!; if (x < lo[a]!) lo[a] = x; if (x > hi[a]!) hi[a] = x }
+      index.set(list, at)
+      parts.push(at, list.length, (lo[0]! + hi[0]!) / 2, (lo[1]! + hi[1]!) / 2, (lo[2]! + hi[2]!) / 2, Math.hypot(hi[0]! - lo[0]!, hi[1]! - lo[1]!, hi[2]! - lo[2]!) / 2)
+      at += list.length
+    }
+    return { ...this.mesh(uv), index, parts: Float64Array.from(parts) }
+  }
   mesh(uv: boolean): Mesh { return { position: Float32Array.from(this.p), normal: Float32Array.from(this.n), uv: uv ? Float32Array.from(this.t) : undefined, index: Uint32Array.from(this.i) } }
 }
 
@@ -130,7 +144,7 @@ export class Rails {
       }
     }
     for (const area of areas) platform(platforms, frame, area)
-    return { key, lon, lat, bed: bed.mesh(true), rails: rails.mesh(false), concrete: concrete.mesh(false), platforms: platforms.mesh(true), masts: Float32Array.from(masts), wires: Float32Array.from(wires) }
+    return { key, lon, lat, bed: bed.pieces(true), rails: rails.pieces(false), concrete: concrete.mesh(false), platforms: platforms.mesh(true), masts: Float32Array.from(masts), wires: Float32Array.from(wires) }
   }
 
   /** A plain concrete deck under the track, and piers where it runs high above the ground. */

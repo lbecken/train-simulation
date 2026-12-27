@@ -27,7 +27,13 @@ class Photo extends (XYZTilesOverlay as unknown as new (options: object) => XYZT
   fetch(url: string, options?: RequestInit): Promise<Response> {
     const [z, x, y] = url.match(/(\d+)\/(\d+)\/(\d+)\.jpeg/)!.slice(1).map(Number) as [number, number, number], n = 2 ** z, lon = (k: number) => (k / n) * 360 - 180, lat = (k: number) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * k) / n))) * 180) / Math.PI
     if (z < 7 || lon(x + 1) < 5.9 || lon(x) > 10.55 || lat(y) < 45.75 || lat(y + 1) > 47.85) return this.empty()
-    return super.fetch(url, options).then((r) => (r.ok ? r : this.empty()))
+    const once = () => super.fetch(url, options).then((r) => { if (r.status >= 500 || r.status === 429) throw new Error(String(r.status)); return r.ok ? r : this.empty() })
+    // one more try after a hiccup of the network, then the plain tile
+    return once().catch(async (e) => {
+      if (options?.signal?.aborted) throw e
+      await new Promise((r) => setTimeout(r, 1500))
+      return once().catch((e) => { if (options?.signal?.aborted) throw e; return this.empty() })
+    })
   }
 }
 /** Where the origin must move, in metres from it. */
@@ -49,13 +55,14 @@ export class World {
   private dots: THREE.Points
   private ropes: THREE.LineSegments
   private stream: Stream<SceneFrame>
-  private tracks = new Map<string, { group: THREE.Group; at: Local } | 'loading'>()
+  private tracks = new Map<string, { group: THREE.Group; at: Local; near: THREE.Mesh[] } | 'loading'>()
   private paints = { bed: ballast(), rail: plain('#8b8078', 0.35, 0.75), concrete: plain('#9d9a93'), platform: platformSurface(), mast: plain('#6f7672', 0.6, 0.4), wire: new THREE.LineBasicMaterial({ color: 0x23282c, transparent: true, opacity: 0.32 }) }
   private mast = mastShape()
   private names: { element: HTMLButtonElement; hit: Hit | null; at: THREE.Vector3 }[] = []
   private flight: { from: THREE.Vector3; to: THREE.Vector3; offset0: THREE.Vector3; offset1: THREE.Vector3; begin: number; time: number } | null = null
   private running = true
   private followed: { key: number; at: THREE.Vector3 } | null = null
+  private jump = false
   private touch = matchMedia('(pointer: coarse)').matches
   private watch: ResizeObserver
   private undo: (() => void)[] = []
@@ -73,6 +80,7 @@ export class World {
     const shadows = !this.touch && quality !== 'low'
     this.renderer.shadowMap.enabled = shadows
     this.renderer.shadowMap.type = THREE.PCFShadowMap
+    this.renderer.shadowMap.autoUpdate = false
     box.append(this.renderer.domElement)
     this.camera.up.set(0, 0, 1)
     this.frame = local(start.lon, start.lat)
@@ -130,7 +138,9 @@ export class World {
     this.houses = new TilesRenderer(`${TOPO}/ch.swisstopo.swissbuildings3d.3d/v1/tileset.json`)
     const draco = new DRACOLoader()
     this.houses.registerPlugin(new GLTFExtensionsPlugin({ dracoLoader: draco }))
-    this.houses.errorTarget = this.touch ? 40 : 20
+    // only buildings near the middle throw shadows: the graphics library must sort out the others
+    this.houses.autoDisableRendererCulling = false
+    this.houses.errorTarget = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData ? 120 : this.touch ? 80 : 40
     const wall = houses(this.light)
     this.terrain.addEventListener('load-model', ({ scene }: { scene: THREE.Object3D }) => {
       this.state.terrain++
@@ -140,7 +150,7 @@ export class World {
       this.state.houses++
       scene.traverse((o) => { if (o instanceof THREE.Mesh) { (o.material as THREE.Material).dispose(); o.material = wall; describe(o.geometry as THREE.BufferGeometry, (scene as THREE.Object3D & { batchTable?: Parameters<typeof describe>[1] }).batchTable ?? null); o.castShadow = o.receiveShadow = true } })
     })
-    for (const t of [this.terrain, this.houses]) { t.addEventListener('load-error', () => { this.state.failed++ }); t.setCamera(this.camera); this.globe.add(t.group) }
+    for (const t of [this.terrain, this.houses]) { t.addEventListener('load-error', () => { this.state.failed++; clearTimeout(this.again); this.again = setTimeout(() => { if (this.running) { this.terrain.resetFailedTiles(); this.houses.resetFailedTiles() } }, 6000) }); t.setCamera(this.camera); this.globe.add(t.group) }
     this.undo.push(() => { this.terrain.dispose(); this.houses.dispose(); draco.dispose(); wall.dispose() })
   }
 
@@ -158,6 +168,7 @@ export class World {
   }
 
   /** Loads tracks that came near, drops those left behind, and names the stations around. */
+  private again: ReturnType<typeof setTimeout> | undefined
   private busy = false
   private round = 0
   private async surroundings() {
@@ -195,10 +206,25 @@ export class World {
       group.add(mesh)
       return mesh
     }
-    add(tile.bed, this.paints.bed)
-    const fine = new THREE.Group(), rails = add(tile.rails, this.paints.rail)
+    // big meshes are drawn in pieces of 500 m that share their points
+    const pieces = (m: Mesh, material: THREE.Material) => {
+      const whole = add(m, material), out: THREE.Mesh[] = [], parts = m.parts ?? []
+      if (!whole) return out
+      group.remove(whole)
+      for (let i = 0; i < parts.length; i += 6) {
+        const g = new THREE.BufferGeometry()
+        for (const [name, a] of Object.entries(whole.geometry.attributes)) g.setAttribute(name, a)
+        g.setIndex(whole.geometry.index); g.setDrawRange(parts[i]!, parts[i + 1]!)
+        g.boundingSphere = new THREE.Sphere(new THREE.Vector3(parts[i + 2], parts[i + 3], parts[i + 4]), parts[i + 5])
+        const mesh = new THREE.Mesh(g, material)
+        mesh.receiveShadow = true
+        out.push(mesh); group.add(mesh)
+      }
+      return out
+    }
+    pieces(tile.bed, this.paints.bed)
+    const fine = new THREE.Group(), near = pieces(tile.rails, this.paints.rail)
     fine.name = 'fine'
-    if (rails) fine.add(rails)
     add(tile.concrete, this.paints.concrete, true)
     add(tile.platforms, this.paints.platform, true)
     const n = tile.masts.length / 4
@@ -213,7 +239,7 @@ export class World {
     group.matrixAutoUpdate = false
     group.matrix.fromArray(between(at, this.frame))
     this.scene.add(group)
-    this.tracks.set(tile.key, { group, at })
+    this.tracks.set(tile.key, { group, at, near })
     this.state.tracks++
     this.stream.stale = true
   }
@@ -254,6 +280,8 @@ export class World {
     return frame !== this.frame || Number.isNaN(h) ? null : toLocal(frame, p.lon, p.lat, h)[2]
   }
 
+  private tmp = new THREE.Vector3()
+  private back = new THREE.Matrix4()
   private last = 0
   private checked = 0
   private floor: number | null = null
@@ -276,10 +304,16 @@ export class World {
     const frame = this.stream.frame, share = this.stream.share(), chosen = s.vehicle.value && frame ? this.spot(frame, s.vehicle.value.key, share) : null
     if (chosen && s.follow.value) {
       const key = s.vehicle.value!.key
-      if (this.followed?.key !== key) { this.followed = { key, at: chosen.clone() }; if (!this.flight && this.distance() > 700) this.fly(chosen.clone(), this.camera.position.clone().sub(target).setLength(260), 1500) }
+      if (this.followed?.key !== key) {
+        this.followed = { key, at: chosen.clone() }
+        if (chosen.distanceTo(target) > 6000) { this.jump = true; void this.goTo(toPlace(this.frame, chosen.x, chosen.y, chosen.z), 190).finally(() => { this.jump = false }) }
+        else if (this.distance() > 500 || chosen.distanceTo(target) > 200) this.fly(chosen.clone(), this.camera.position.clone().sub(target).setLength(Math.min(190, this.distance())), this.calm() ? 1 : 1500)
+      }
       const by = chosen.clone().sub(this.followed.at)
       this.followed.at.copy(chosen)
-      if (this.flight) { this.flight.from.add(by); this.flight.to.copy(chosen) } else { by.addScaledVector(chosen.clone().sub(target).sub(by), Math.min(1, gap / 300)); target.add(by); this.camera.position.add(by) }
+      if (this.jump) { /* on the way there */ }
+      else if (this.flight) { this.flight.from.add(by); this.flight.to.copy(chosen) }
+      else { by.addScaledVector(chosen.clone().sub(target).sub(by), Math.min(1, gap / 300)); target.add(by); this.camera.position.add(by) }
     } else this.followed = null
 
     if (real - this.checked > 120) { this.checked = real; void this.ground(this.camera.position.x, this.camera.position.y).then((z) => { this.floor = z }); void this.ground(target.x, target.y).then((z) => { this.level = z }) }
@@ -290,22 +324,31 @@ export class World {
     const distance = this.distance(), close = distance < 2600
     this.camera.near = Math.min(20, distance * 0.02, Math.max(0.4, this.floor === null ? 0 : (this.camera.position.z - this.floor) * 0.15)); this.camera.updateProjectionMatrix()
     this.light.aim(target, distance)
-    for (const tile of this.tracks.values()) if (tile !== 'loading') tile.group.children[tile.group.children.length - 1]!.visible = close
+    for (const tile of this.tracks.values()) if (tile !== 'loading') {
+      tile.group.children[tile.group.children.length - 1]!.visible = close
+      const eye = this.tmp.copy(this.camera.position).applyMatrix4(this.back.copy(tile.group.matrix).invert())
+      for (const m of tile.near) { const b = m.geometry.boundingSphere!; m.visible = b.center.distanceTo(eye) < b.radius + 1100 }
+    }
     this.houses.group.visible = distance < 9000
     this.camera.updateMatrixWorld()
     this.terrain.update()
     if (this.houses.group.visible) this.houses.update()
-    if (frame && frame.at.lon === this.frame.lon) { this.cars.fill(frame, share, (g) => colourOf(g, s.dark.value)); this.mark(frame, share) }
+    if (frame && frame.at.lon === this.frame.lon) { this.cars.fill(frame, share, this.camera.position, (g) => colourOf(g, s.dark.value)); this.mark(frame, share) }
     this.pin(chosen)
+    this.renderer.shadowMap.needsUpdate = this.state.pictures % 2 === 0
     this.renderer.render(this.scene, this.camera)
     this.state.pictures++
   }
   private level: number | null = null
 
-  /** On slow devices the picture gets coarser rather than jerky. */
+  /** On slow devices the picture gets simpler rather than jerky: first without shadows, then with fewer far buildings, then coarser. */
   private pace(gap: number) {
     this.slow = this.slow * 0.97 + gap * 0.03
-    if (this.slow > 45 && this.ratio > 0.75 && this.state.pictures % 60 === 59) { this.ratio = Math.max(0.75, this.ratio * 0.8); if (this.ratio <= 1) this.light.sun.castShadow = false; this.slow = 20; this.resize() }
+    if (this.slow < 40 || this.state.pictures % 60 !== 59) return
+    this.slow = 20
+    if (this.light.sun.castShadow) this.light.sun.castShadow = false
+    else if (this.houses.errorTarget < 80) this.houses.errorTarget = 80
+    else if (this.ratio > 0.75) { this.ratio = Math.max(0.75, this.ratio * 0.8); this.resize() }
   }
 
   private spot(f: SceneFrame, key: number, share: number) {

@@ -1,6 +1,8 @@
 // Light, sky and surfaces of the 3D view.
 import * as THREE from 'three'
 
+type Shader = Parameters<THREE.Material['onBeforeCompile']>[0]
+
 /**
  * Draws the terrain as if it lay slightly lower, in depth only. Its mesh gets coarser with distance while the
  * tracks are surveyed to the centimetre, so without this the ground would swallow ballast and platforms.
@@ -17,13 +19,26 @@ const mix3 = (t: number, stops: [number, string][]) => {
   return new THREE.Color(ca).lerp(new THREE.Color(cb), Math.min(1, Math.max(0, (t - a) / (b - a))))
 }
 
+/** 0 by day, 1 at night; shared by all surfaces. */
+export const NIGHT = { value: 0 }
+/** Lamps at stations and along yards: the surface shows faintly at night, as if lit from above. */
+function lamplit<T extends THREE.MeshStandardMaterial>(m: T, share: number, more?: (s: Shader) => void): T {
+  m.onBeforeCompile = (s) => {
+    more?.(s)
+    s.uniforms.uNight = NIGHT
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uNight;').replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * vec3(1., .82, .6) * uNight * ${share.toFixed(3)};`)
+  }
+  m.customProgramCacheKey = () => `lamplit ${share} ${more ?? ''}`
+  return m
+}
+
 /** Sun, sky, haze and reflections for the height and direction of the sun. */
 export class Daylight {
-  readonly night = { value: 0 }
+  readonly night = NIGHT
   /** Share of windows with light behind them. */
   readonly awake = { value: 0.4 }
   readonly sun = new THREE.DirectionalLight(0xffffff, 3)
-  private fill = new THREE.HemisphereLight(0xffffff, 0x6d7260, 1)
+  private fill = new THREE.HemisphereLight(0xffffff, 0x80796a, 1)
   private uniforms = { zenith: { value: new THREE.Color() }, horizon: { value: new THREE.Color() }, glow: { value: new THREE.Color() }, sunAt: { value: new THREE.Vector3(0, 0, 1) }, night: this.night }
   private dome: THREE.Mesh
   private mirror: THREE.PMREMGenerator
@@ -75,9 +90,9 @@ export class Daylight {
     // below the horizon the "sun" is a weak moon from the south
     const up = height > -2
     this.sun.color.copy(up ? mix3(height, [[-2, '#ff7a3a'], [3, '#ffb27a'], [12, '#ffe6c8'], [35, '#fff6ea']]) : new THREE.Color('#9fb4dc'))
-    this.sun.intensity = up ? THREE.MathUtils.smoothstep(height, -2, 14) * 3 + 0.05 : 0.75
+    this.sun.intensity = up ? THREE.MathUtils.smoothstep(height, -2, 14) * 3.5 + 0.05 : 0.75
     if (!up) this.toSun.set(-0.35, -0.6, 0.72)
-    this.fill.intensity = THREE.MathUtils.lerp(0.6, 1.15, THREE.MathUtils.smoothstep(height, -9, 12))
+    this.fill.intensity = THREE.MathUtils.lerp(0.6, 1.0, THREE.MathUtils.smoothstep(height, -9, 12))
     this.fill.color.copy(u.zenith.value).lerp(new THREE.Color('#fff6ea'), 0.86 - 0.5 * this.night.value)
     const stage = new THREE.Scene(), dome = this.dome
     this.scene.remove(dome); stage.add(dome)
@@ -94,7 +109,6 @@ export class Daylight {
     this.sun.target.position.copy(target)
     this.sun.position.copy(target).addScaledVector(this.toSun, 2500)
     if (Math.abs(c.right - reach) > reach * 0.1) { c.left = c.bottom = -reach; c.right = c.top = reach; c.near = 800; c.far = 4200; c.updateProjectionMatrix() }
-    this.sun.castShadow = this.sun.castShadow && true
     this.fog.density = 0.000035 + 0.00004 * Math.exp(-distance / 9000)
   }
 
@@ -192,7 +206,7 @@ export function houses(light: Daylight) {
 export function ballast() {
   const m = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, envMapIntensity: 0.4 })
   m.defines = { USE_UV: '' }
-  m.onBeforeCompile = (s) => {
+  return lamplit(m, 0.1, (s) => {
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\n${HASH}`).replace('#include <color_fragment>', `
       float e = fwidth(vUv.y) / .6, f = abs(fract(vUv.y / .6) - .5) * 2.;
       float sleeper = mix(1. - smoothstep(.42 - e, .42 + e, f), .42, smoothstep(.3, .9, e)) * (1. - smoothstep(1.22, 1.3, abs(vUv.x)));
@@ -200,13 +214,11 @@ export function ballast() {
       vec3 stones = mix(vec3(.37, .345, .32), vec3(.30, .275, .25), noise(vUv * vec2(1.3, .35))) * mix(1., .72 + .56 * hash(floor(vUv * 17.)), fine);
       stones = mix(stones, vec3(.27, .20, .155), (1. - smoothstep(.1, .5, abs(abs(vUv.x) - .75))) * .45);
       diffuseColor.rgb = mix(stones, vec3(.46, .45, .43), sleeper * .8);`)
-  }
-  return m
+  })
 }
-export const plain = (colour: string, roughness = 0.9, metalness = 0) => new THREE.MeshStandardMaterial({ color: colour, roughness, metalness, envMapIntensity: 0.6 })
+export const plain = (colour: string, roughness = 0.9, metalness = 0, lamps = 0.06) => lamplit(new THREE.MeshStandardMaterial({ color: colour, roughness, metalness, envMapIntensity: 0.6 }), lamps)
 export function platformSurface() {
-  const m = plain('#8d8c89')
+  const m = new THREE.MeshStandardMaterial({ color: '#8d8c89', roughness: 0.9, envMapIntensity: 0.6 })
   m.defines = { USE_UV: '' }
-  m.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(.93), step(.5, vUv.x));') }
-  return m
+  return lamplit(m, 0.38, (s) => { s.fragmentShader = s.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(.93), step(.5, vUv.x));') })
 }

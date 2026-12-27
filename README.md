@@ -6,6 +6,8 @@ Every train, tram, bus, boat and cable car in Switzerland, moving on its real ro
 ![The whole country on a working morning](docs/images/living-map-day.jpg)
 
 - **The whole network at once:** around 4,500 vehicles on a weekday morning.
+- **3D anywhere in the country:** real terrain, aerial photo and buildings, surveyed tracks with bridges and
+  overhead line, every vehicle to scale. Click a train and the camera goes along.
 - **Boards:** departures, arrivals and local transport for every stop, with platforms.
 - **Any vehicle:** route, stops, calculated speed and, for SBB trains, the planned formation.
 - **Time control:** live Swiss time, any day of the timetable, 1×, 10× or 60×.
@@ -14,7 +16,13 @@ Every train, tram, bus, boat and cable car in Switzerland, moving on its real ro
 The simulation shows the plan, not live positions or delays. Positions between two stops are calculated.
 What comes next is in [the plan](docs/PLAN.md).
 
-![Trains standing in Bern, coach by coach](docs/images/living-map-bern.jpg)
+![Following an InterRegio out of Bern](docs/images/view-3d-bern.jpg)
+
+![Zürich HB on a winter evening](docs/images/view-3d-zurich-night.jpg)
+
+![Luzern: station, buses and lake](docs/images/view-3d-luzern.jpg)
+
+![The map close up: trains in Bern, coach by coach](docs/images/living-map-bern.jpg)
 
 ## Run it
 
@@ -24,12 +32,17 @@ Needs Node.js 22 or newer.
 cd web && npm ci && npm run dev
 ```
 
-The timetable data is in the repository, so nothing else is needed. A link can open a moment and a
-station: `?at=2027-01-12T10:28&station=8507000`.
+The timetable data is in the repository, so nothing else is needed. A link can open a moment, a
+station and the 3D view: `?at=2027-01-12T10:28&station=8507000&view=3d`. With
+`&look=7.4335,46.9478,110,60,72` it also sets the camera: longitude, latitude, distance in metres, direction
+and tilt in degrees.
+
+The 3D view loads terrain, photo and buildings from swisstopo while you look around, about 20 to 30 MB for a
+big city. Slow devices get a simpler picture by themselves; `&quality=low` starts without shadows.
 
 | Folder | Content |
 |---|---|
-| `web/` | The app: TypeScript, Preact, MapLibre GL JS. `npm test` checks the engine against the real timetable |
+| `web/` | The app: TypeScript, Preact, MapLibre GL JS, three.js. `npm test` checks the engine and the 3D scene against the real timetable |
 | `web/public/data/` | The packed timetable year |
 | `pipeline/` | Builds the data from the official sources with `pipeline/build.sh` (Linux, requirements listed in the file) |
 
@@ -39,9 +52,10 @@ GitHub Pages switched on once: Settings, Pages, Source, GitHub Actions.
 ## Data and credits
 
 Timetable: [opentransportdata.swiss](https://opentransportdata.swiss). Train formations and planned seconds:
-[data.sbb.ch](https://data.sbb.ch). Base map: © [swisstopo](https://www.swisstopo.admin.ch). Tracks, roads and
+[data.sbb.ch](https://data.sbb.ch). Base map, terrain, aerial photo, buildings and surveyed
+track heights: © [swisstopo](https://www.swisstopo.admin.ch). Elevation tiles: © [Mapterhorn](https://mapterhorn.com/attribution). Tracks, roads and
 lake routes: © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright); the route data derived
-from them (`lines.sns`, `border.json` and the paths in `main.sns` and `bus.sns`) is available under the
+from them (`lines.sns`, `border.json`, `tracks.bin`, `relief.sns` and the paths in `main.sns` and `bus.sns`) is available under the
 [ODbL](https://opendatacommons.org/licenses/odbl/).
 
 Unofficial project, not affiliated with SBB CFF FFS or any other transport company.

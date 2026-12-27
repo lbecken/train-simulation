@@ -114,7 +114,7 @@ export type Calls = typeof calls
 
 function buffers(name: keyof Calls, value: unknown): ArrayBuffer[] {
   if (name === 'frame' || name === 'scene') { const f = value as Frame | SceneFrame; return [f.data.buffer as ArrayBuffer, f.keys.buffer as ArrayBuffer] }
-  if (name === 'tracks') { const t = value as TrackTile; return [...[t.bed, t.rails, t.concrete, t.platforms].flatMap((m) => [m.position, m.normal, m.index, ...(m.uv ? [m.uv] : [])]), t.masts, t.wires].map((a) => a.buffer as ArrayBuffer) }
+  if (name === 'tracks') { const t = value as TrackTile; return [...[t.bed, t.rails, t.concrete, t.platforms].flatMap((m) => [m.position, m.normal, m.index, ...(m.uv ? [m.uv] : []), ...(m.parts ? [m.parts] : [])]), t.masts, t.wires].map((a) => a.buffer as ArrayBuffer) }
   return []
 }
 

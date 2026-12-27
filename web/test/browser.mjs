@@ -99,7 +99,7 @@ async function three() {
   // every rail vehicle in the open must stand on a drawn rail: compare its axles with the nearest rail
   const off = await p.evaluate(() => {
     const w = window.world, f = w.stream.frame, rails = []
-    for (const t of w.tracks.values()) if (t !== 'loading') { const m = t.group.matrix.elements, g = t.group.children.find((c) => c.name === 'fine')?.children[0]?.geometry; if (g?.index) for (let i = 0, a = g.attributes.position; i < a.count; i += 2) { const x = a.getX(i), y = a.getY(i), z = a.getZ(i); rails.push(m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]) } }
+    for (const t of w.tracks.values()) if (t !== 'loading') { const m = t.group.matrix.elements, g = t.near[0]?.geometry; if (g) for (let i = 0, a = g.attributes.position; i < a.count; i += 2) { const x = a.getX(i), y = a.getY(i), z = a.getZ(i); rails.push(m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]) } }
     const cells = new Map(), key = (x, y) => Math.round(x / 40) + ',' + Math.round(y / 40)
     for (let i = 0; i < rails.length; i += 3) { const k = key(rails[i], rails[i + 1]); if (!cells.has(k)) cells.set(k, []); cells.get(k).push(i) }
     const out = []
@@ -107,14 +107,36 @@ async function three() {
     out.sort((a, b) => a - b); return [out.length, out[out.length >> 1], out[Math.floor(out.length * 0.95)]]
   })
   check('trains stand on the rails', off[0] > 20 && off[1] < 0.15 && off[2] < 0.6, `${off[0]} cars, height off by ${off[1]?.toFixed(2)} m in the middle, ${off[2]?.toFixed(2)} m at worst`)
-  await p.locator('.board button', { hasText: 'IC' }).first().click()
-  await p.waitForSelector('.facts')
+  // click the train nearest to the middle of the free part of the picture
+  const car = await p.evaluate(() => {
+    const w = window.world, f = w.stream.frame, box = document.querySelector('.world').getBoundingClientRect(), v = w.controls.target.clone(), out = []
+    for (let i = 0; i < f.count; i++) { const o = i * 18, d = f.data; if (d[o + 13] > 2 || d[o + 16]) continue; v.set((d[o] + d[o + 3]) / 2, (d[o + 1] + d[o + 4]) / 2, (d[o + 2] + d[o + 5]) / 2 + 2).project(w.camera); const x = (v.x + 1) / 2 * box.width, y = (1 - v.y) / 2 * box.height; if (document.elementFromPoint(x, y)?.tagName === 'CANVAS') out.push([Math.hypot(x - 380, y - 250), x, y]) }
+    return out.sort((a, b) => a[0] - b[0])[0]
+  })
+  await p.mouse.click(car[1], car[2])
+  await p.waitForSelector('.facts', { timeout: 10000 }).catch(() => {})
+  await p.waitForTimeout(4000)
+  const follow = await p.evaluate(() => { const w = window.world, t = w.controls.target, at = w.followed?.at; return [at ? at.distanceTo(t) : -1, w.where().distance] })
+  check('a click on a train opens it and the camera follows', (await p.locator('.facts').count()) === 1 && follow[0] >= 0 && follow[0] < 30 && follow[1] < 200, `${follow[0].toFixed(1)} m from the middle, seen from ${follow[1].toFixed(0)} m`)
   await p.locator('.search input').fill('landquart')
   await p.waitForSelector('.hits li')
   await p.keyboard.press('Enter')
   await p.waitForFunction(() => { const w = window.world.where(); return Math.hypot(w.lon - 9.554, w.lat - 46.967) < 0.02 && [...window.world.tracks.values()].some((t) => t !== 'loading' && Math.hypot(t.at.lon - 9.554, t.at.lat - 46.967) < 0.1) }, null, { timeout: 30000 }).catch(() => {})
   const there = await state()
   check('search flies to the other end of the country', Math.hypot(there.lon - 9.554, there.lat - 46.967) < 0.02 && there.failed === 0, JSON.stringify(there))
+  // back to the station, then a train from its board although the camera is 170 km away
+  await p.locator('.search input').fill('geneve')
+  await p.waitForSelector('.hits li')
+  await p.keyboard.press('Enter')
+  await p.waitForFunction(() => Math.hypot(window.world.where().lon - 6.142, window.world.where().lat - 46.21) < 0.02, null, { timeout: 20000 }).catch(() => {})
+  await p.evaluate(() => window.world.goTo({ lon: 9.554, lat: 46.967 }))
+  await p.waitForTimeout(3000)
+  await p.waitForSelector('.board button')
+  await p.locator('.board button', { hasText: 'IC' }).first().click()
+  await p.waitForFunction(() => window.world.followed && window.world.where().lon < 6.7, null, { timeout: 25000 }).catch(() => {})
+  await p.waitForTimeout(2500)
+  const far = await p.evaluate(() => { const w = window.world; return [w.where().lon, w.followed ? w.followed.at.distanceTo(w.controls.target) : -1, w.where().distance] })
+  check('a train at the other end of the country can be followed', far[0] < 6.7 && far[1] >= 0 && far[1] < 30, far.map((x) => x.toFixed(2)).join(' '))
   await p.locator('.three').click()
   await p.waitForFunction(() => document.querySelector('.world').hidden && !document.querySelector('.world canvas'), null, { timeout: 8000 }).catch(() => {})
   check('the map returns', await p.evaluate(() => document.querySelector('.world').hidden && document.querySelectorAll('.map canvas').length > 0 && !document.querySelector('.world canvas')))

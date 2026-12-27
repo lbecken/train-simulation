@@ -148,6 +148,9 @@ const PAINT = /* glsl */ `
   light += lamp * (leading ? vec3(1., .97, .88) * 3.2 : vec3(1., .04, .02) * 1.8) * (.35 + .65 * uNight);
 `
 
+/** Beyond this many metres a car is smaller than a point, and dots stand for the vehicles. */
+const SIGHT = 5000
+
 export class Cars {
   readonly group = new THREE.Group()
   private models = new Map<number, THREE.InstancedMesh>()
@@ -199,7 +202,7 @@ export class Cars {
   private p = new THREE.Vector3(); private x = new THREE.Vector3(); private y = new THREE.Vector3(); private z = new THREE.Vector3()
 
   /** Sets every car to its place at a moment between the two of the frame. */
-  fill(f: SceneFrame, share: number, ghostColour: (group: number) => string) {
+  fill(f: SceneFrame, share: number, eye: THREE.Vector3, ghostColour: (group: number) => string) {
     const d = f.data, need = new Map<number, number>()
     for (let i = 0; i < f.count; i++) { const id = modelOf(d[i * STRIDE3 + 13]!, d[i * STRIDE3 + 15]!); need.set(id, (need.get(id) ?? 0) + 1) }
     for (const [id, n] of need) this.model(id, n)
@@ -209,6 +212,7 @@ export class Cars {
     for (let i = 0; i < f.count; i++) {
       const o = i * STRIDE3, at = (k: number) => d[o + k]! + (d[o + k + 6]! - d[o + k]!) * share, shape = d[o + 13]!, ends = d[o + 15]!, length = d[o + 12]!, livery = LIVERIES[d[o + 14]!]!
       p.set((at(0) + at(3)) / 2, (at(1) + at(4)) / 2, (at(2) + at(5)) / 2)
+      if (p.distanceToSquared(eye) > SIGHT * SIGHT) continue
       x.set(at(0) - at(3), at(1) - at(4), at(2) - at(5))
       if (x.lengthSq() < 1e-6) x.set(1, 0, 0)
       x.normalize()

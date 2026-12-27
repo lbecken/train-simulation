@@ -33,7 +33,7 @@ export function scene(q: SceneRequest, fleets: (Fleet | undefined)[], rails: Rai
       a = now ?? b; b ??= a
       if (!a || !b) continue
       const lon = xToLon(a.x), lat = yToLat(a.y), away = Math.hypot((lon - q.centre.lon) * KX, (lat - q.centre.lat) * KY)
-      if (away > q.reach + v.length) continue
+      if (away > q.reach + v.length && !chosen) continue
       n = put(f, v, a, b, away, n, frame, rails, land)
     }
   }
