@@ -131,7 +131,7 @@ All of these are free, and the web layers load in a browser without a key.
 | Movement | Web Worker in TypeScript | Keeps the picture smooth |
 | Data build | Python and DuckDB | Reads the 1.8 GB timetable in seconds |
 | Matching to tracks and roads | Own C++ program with libosmium | Every route of every mode in about 40 seconds, including speed limits and keeping left |
-| Vehicles | About 15 parametric train types drawn in code | Few usable free models exist |
+| Vehicles | About 40 train types drawn in code from their measurements (`stock.ts`, `build.ts`) | Few usable free models exist; no downloads, sharp at any distance |
 
 ## The guide
 
@@ -156,8 +156,8 @@ Each phase ends with something you can open and use.
 
 1. **Living map (built).** Data build, national 2D map with all vehicles, time control, station boards.
 2. **3D view (built).** Trains centred at platforms; terrain, buildings, tracks, bridges, platforms, overhead line and all vehicles to scale, everywhere in the country, by day and night.
-3. **Real trains.** The common Swiss train types recognisable by their shape, not only by colour and
-   length; trees, signals and station furniture. Later a historical set from the 1960s, such as the Crocodile
+3. **Real trains (types built).** The common Swiss train types recognisable by their shape, in the 3D view only.
+   Still open: trams, buses and boats at the same quality, trees, signals and station furniture. Later a historical set from the 1960s, such as the Crocodile
    and the Ae 6/6.
 4. **Depth.** Guide, driver's-eye camera, diorama mode, sound.
 5. **Finish.** Phones, accessibility, all languages, offline use.
@@ -171,7 +171,8 @@ Each phase ends with something you can open and use.
 | 2% of bus hops have no route, mostly abroad | Those buses are left out between the two stops, not drawn on an invented line |
 | 3D speed on ordinary laptops and phones is unknown, and building data is heavy | The picture gets simpler by itself when it is slow; measure on real devices |
 | Tunnels: terrain has no holes, and official heights inside long tunnels are wrong | Trains in tunnels shine through the ground; height profiles entered by hand for the long base tunnels |
-| Formation data covers SBB only | Default train type per line for the other operators |
+| Formation data covers SBB only | The usual train type per line for the other operators, in `stock.ts` |
+| Some train shapes and colours are from general knowledge | FLIRT, KISS, MIKA, Giruno, Capricorn and the Berner Oberland train follow the maker's data sheets; correct the others when better drawings are found |
 | Broken or late timetable export | Validate, keep the last good version |
 
 ## Legal

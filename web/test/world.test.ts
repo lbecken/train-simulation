@@ -8,6 +8,7 @@ import { Fleet } from '../src/sim'
 import { between, KX, KY, local, toLocal, toPlace } from '../src/world/geo'
 import type { Land } from '../src/world/land'
 import { Rails } from '../src/world/rails'
+import { DESIGNS, pivots } from '../src/world/stock'
 import { ropes, scene, Shape, STRIDE3 } from '../src/world/scene'
 
 const file = (name: string) => readFileSync(new URL(`../public/data/${name}`, import.meta.url))
@@ -61,7 +62,7 @@ describe.each([['Bern', 7.4391, 46.9488, 600, 640], ['Zürich HB', 8.5392, 47.37
   })
   test('trains stand on them, coupled, and move no faster than trains do', () => {
     const span = 2, here = local(lon, lat)
-    let trains = 0, on = 0, tightest = Infinity, widest = 0
+    let trains = 0, on = 0, widest = 0, all = 0, joints = 0, last = [0, 0]
     for (let from = TIME; from < TIME + 1800; from += 180) {
       const f = scene({ from, to: from + span, origin: { lon, lat }, centre: { lon, lat }, reach, groups: Array(9).fill(true), selected: -1 }, [main, bus], rails, land)
       for (let i = 0; i < f.count; i++) {
@@ -73,15 +74,17 @@ describe.each([['Bern', 7.4391, 46.9488, 600, 640], ['Zürich HB', 8.5392, 47.37
         expect(d[2]!).toBeLessThan(top)
         const p = toPlace(here, d[0]!, d[1]!, d[2]!), s = rails.snap(p.lon * KX, p.lat * KY, 0, 0, p.height)
         if (s && Math.abs(s.z - p.height) < 0.1) on++
-        if (i && f.keys[i - 1] === f.keys[i] && f.data[(i - 1) * STRIDE3 + 13]! <= Shape.Loco) {
-          const o = (i - 1) * STRIDE3, gap = Math.hypot(f.data[o + 3]! - d[0]!, f.data[o + 4]! - d[1]!)
-          tightest = Math.min(tightest, gap); widest = Math.max(widest, gap)
-        }
+        // where the front and the rear of this car are, from the axles and the measurements of its design
+        const design = d[18]!, [fore, aft] = pivots({ design, turned: d[19] === 1 }), long = Math.hypot(d[0]! - d[3]!, d[1]! - d[4]!), end = (s: number) => [0, 1].map((k) => d[k]! + ((d[k]! - d[k + 3]!) / long) * s)
+        expect(Math.abs(long - (fore - aft))).toBeLessThan(0.5)
+        const front = end(DESIGNS[design]!.plan.length / 2 - fore)
+        if (i && f.keys[i - 1] === f.keys[i]) { const gap = Math.hypot(front[0]! - last[0]!, front[1]! - last[1]!); widest = Math.max(widest, gap); all += gap; joints++ }
+        last = end(-DESIGNS[design]!.plan.length / 2 - fore)
       }
     }
     expect(trains).toBeGreaterThanOrEqual(least)
     expect(on / trains).toBeGreaterThan(0.9)
-    expect(tightest).toBeGreaterThan(1.5); expect(widest).toBeLessThan(16)
+    expect(widest).toBeLessThan(2.5); expect(all / joints).toBeLessThan(0.25)
   })
 })
 

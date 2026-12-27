@@ -130,7 +130,7 @@ async function three() {
     const cells = new Map(), key = (x, y) => Math.round(x / 40) + ',' + Math.round(y / 40)
     for (let i = 0; i < rails.length; i += 3) { const k = key(rails[i], rails[i + 1]); if (!cells.has(k)) cells.set(k, []); cells.get(k).push(i) }
     const out = []
-    for (let i = 0; i < f.count; i++) { const o = i * 18, d = f.data; if (d[o + 13] > 2 || d[o + 16] || Math.hypot(d[o] - w.controls.target.x, d[o + 1] - w.controls.target.y) > 1200) continue; let best = Infinity; for (const j of cells.get(key(d[o], d[o + 1])) ?? []) if (Math.hypot(rails[j] - d[o], rails[j + 1] - d[o + 1]) < 12) best = Math.min(best, Math.abs(rails[j + 2] - d[o + 2])); if (best < Infinity) out.push(best) }
+    for (let i = 0; i < f.count; i++) { const o = i * 20, d = f.data; if (d[o + 13] > 2 || d[o + 16] || Math.hypot(d[o] - w.controls.target.x, d[o + 1] - w.controls.target.y) > 1200) continue; let best = Infinity; for (const j of cells.get(key(d[o], d[o + 1])) ?? []) if (Math.hypot(rails[j] - d[o], rails[j + 1] - d[o + 1]) < 12) best = Math.min(best, Math.abs(rails[j + 2] - d[o + 2])); if (best < Infinity) out.push(best) }
     out.sort((a, b) => a - b); return [out.length, out[out.length >> 1], out[Math.floor(out.length * 0.95)]]
   })
   const off = await standing()
@@ -138,7 +138,7 @@ async function three() {
   // click the train nearest to the middle of the free part of the picture
   const car = await p.evaluate(() => {
     const w = window.world, f = w.stream.frame, box = document.querySelector('.world').getBoundingClientRect(), v = w.controls.target.clone(), out = []
-    for (let i = 0; i < f.count; i++) { const o = i * 18, d = f.data; if (d[o + 13] > 2 || d[o + 16]) continue; v.set((d[o] + d[o + 3]) / 2, (d[o + 1] + d[o + 4]) / 2, (d[o + 2] + d[o + 5]) / 2 + 2).project(w.camera); const x = (v.x + 1) / 2 * box.width, y = (1 - v.y) / 2 * box.height; if (document.elementFromPoint(x, y)?.tagName === 'CANVAS') out.push([Math.hypot(x - 380, y - 250), x, y]) }
+    for (let i = 0; i < f.count; i++) { const o = i * 20, d = f.data; if (d[o + 13] > 2 || d[o + 16]) continue; v.set((d[o] + d[o + 3]) / 2, (d[o + 1] + d[o + 4]) / 2, (d[o + 2] + d[o + 5]) / 2 + 2).project(w.camera); const x = (v.x + 1) / 2 * box.width, y = (1 - v.y) / 2 * box.height; if (document.elementFromPoint(x, y)?.tagName === 'CANVAS') out.push([Math.hypot(x - 380, y - 250), x, y]) }
     return out.sort((a, b) => a[0] - b[0])[0]
   })
   await p.mouse.click(car[1], car[2])
@@ -147,6 +147,9 @@ async function three() {
   check('the next stop is named in 3D', await p.evaluate(() => { const e = [...document.querySelectorAll('.place.next')]; return e.length === 1 && e[0].textContent === document.querySelector('.stops .next .to').textContent }), await p.evaluate(() => document.querySelector('.place.next')?.textContent))
   const follow = await p.evaluate(() => { const w = window.world, t = w.controls.target, at = w.followed?.at; return [at ? at.distanceTo(t) : -1, w.where().distance] })
   check('a click on a train opens it and the camera follows', (await p.locator('.facts').count()) === 1 && follow[0] >= 0 && follow[0] < 30 && follow[1] < 200, `${follow[0].toFixed(1)} m from the middle, seen from ${follow[1].toFixed(0)} m`)
+  // the followed train is drawn from its own measurements, not as a simple shape
+  const drawn = await p.evaluate(() => { const w = window.world, f = w.stream.frame, key = w.followed?.key; let cars = 0, real = 0; for (let i = 0; i < f.count; i++) if (f.keys[i] === key) { cars++; if (f.data[i * 20 + 18] >= 0) real++ } return [cars, real, [...w.cars.units.sets.values()].reduce((s, x) => s + x.n, 0)] })
+  check('the followed train is a model of the real one', drawn[0] > 0 && drawn[0] === drawn[1] && drawn[2] >= drawn[0], `${drawn[1]} of ${drawn[0]} cars, ${drawn[2]} models in view`)
   await p.locator('.search input').fill('landquart')
   await p.waitForSelector('.hits li')
   await p.keyboard.press('Enter')

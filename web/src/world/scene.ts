@@ -1,20 +1,30 @@
 // Every vehicle near a place, on its track and in three dimensions. Runs in the worker.
 import { DAY, dayOf } from '../clock'
-import { GROUPS, keyDay, Mode, xToLon, yToLat, type Axle, type Fleet, type Spot, type Vehicle } from '../sim'
+import { Group, GROUPS, keyDay, Mode, xToLon, yToLat, type Axle, type Fleet, type Spot, type Vehicle } from '../sim'
 import { KX, KY, local, toLocal, type Local } from './geo'
 import type { Land } from './land'
-import { liveryOf, LOCOMOTIVE } from './livery'
+import { liveryOf } from './livery'
 import { Structure, type Rails } from './rails'
+import { DESIGNS, pivots, trainOf } from './stock'
 
 export const enum Shape { Coach, Double, Loco, Tram, Bus, Boat, Cabin, Slope }
 export const SHAPES = 8
 export interface SceneRequest { from: number; to: number; origin: { lon: number; lat: number }; centre: { lon: number; lat: number }; reach: number; groups: boolean[]; selected: number }
-/** Per car: front and rear axle at both moments (12), length, shape, colours, cab ends (1 front, 2 rear), hidden in a tunnel, group. */
+/** Per car: front and rear axle at both moments (12), length, shape, colours, cab ends (1 front, 2 rear), hidden in a tunnel, group, design (-1 without one), turned around. */
 export interface SceneFrame { from: number; to: number; data: Float32Array; keys: Float64Array; count: number; tally: Int32Array; at: { lon: number; lat: number } }
-export const STRIDE3 = 18
+export const STRIDE3 = 20
 
 let space = new Float32Array(STRIDE3 * 1024), names = new Float64Array(1024)
 const looks = new Map<string, number>()
+interface Made { length: number; pivots: [number, number]; design: number; turned: boolean }
+const made = new Map<string, Made[] | undefined>()
+/** The cars of the train that runs a service, with their real measurements. */
+function carsOf(f: Fleet, v: Vehicle): Made[] | undefined {
+  if (v.mode !== Mode.Train) return undefined
+  const label = f.tripLabel[v.trip]!, formation = f.tripFormation[v.trip]!, key = `${f.pack} ${label} ${formation} ${v.group}`
+  if (!made.has(key)) made.set(key, trainOf(v.mode, f.text(label, 3), f.text(label, 0) || f.text(label, 1), v.group <= Group.RegioExpress, f.meta.formations[formation] ?? undefined)?.cars.map((c) => ({ ...c, length: DESIGNS[c.design]!.plan.length, pivots: pivots(c) })))
+  return made.get(key)
+}
 
 export function scene(q: SceneRequest, fleets: (Fleet | undefined)[], rails: Rails, land: Land): SceneFrame {
   const frame = local(q.origin.lon, q.origin.lat), day = dayOf(q.from), sec = q.from - day * DAY, tally = new Int32Array(GROUPS)
@@ -41,26 +51,28 @@ export function scene(q: SceneRequest, fleets: (Fleet | undefined)[], rails: Rai
 }
 
 function put(f: Fleet, v: Vehicle, a: Spot, b: Spot, away: number, n: number, frame: Local, rails: Rails, land: Land): number {
-  const formation = f.meta.formations[f.tripFormation[v.trip]!], label = f.tripLabel[v.trip]!, operator = f.text(label, 3), model = formation?.name ?? '', id = `${v.mode}|${v.group}|${operator}|${model}`
+  const label = f.tripLabel[v.trip]!, operator = f.text(label, 3), id = `${v.mode}|${operator}`, cars = carsOf(f, v)
   let look = looks.get(id)
-  if (look === undefined) looks.set(id, (look = liveryOf(v.mode, v.group, operator, model)))
-  const letters = formation?.cars.match(/[^']'?/g), p = f.body(v, a), r = f.body(v, b), step = v.length / p.length
+  if (look === undefined) looks.set(id, (look = liveryOf(v.mode, operator)))
+  const p = f.body(v, a, cars), r = f.body(v, b, cars), step = v.length / p.length
   if ((n + p.length) * STRIDE3 > space.length) { const s = new Float32Array(space.length * 2); s.set(space); space = s; const k = new Float64Array(names.length * 2); k.set(names); names = k }
   for (let i = 0; i < p.length; i++) {
-    const o = n * STRIDE3, letter = letters?.[i] ?? '', loco = letter === 'L'
+    const o = n * STRIDE3, car = cars?.[i], kind = car && DESIGNS[car.design]!.kind
     let under = 0, k = 0
-    for (const car of [p[i]!, r[i]!]) for (const axle of [car.front, car.rear]) {
-      const lon = xToLon(axle.x), lat = yToLat(axle.y), other = axle === car.front ? car.rear : car.front, dx = (xToLon(other.x) - lon) * KX, dy = (yToLat(other.y) - lat) * KY
+    for (const body of [p[i]!, r[i]!]) for (const axle of [body.front, body.rear]) {
+      const lon = xToLon(axle.x), lat = yToLat(axle.y), other = axle === body.front ? body.rear : body.front, dx = (xToLon(other.x) - lon) * KX, dy = (yToLat(other.y) - lat) * KY
       const [x, y, z, hidden] = place(f, v, axle, k < 2 ? a : b, lon, lat, dx, dy, away, rails, land)
       if (hidden) under++
       space.set(toLocal(frame, x, y, z), o + 3 * k++)
     }
-    space[o + 12] = step - (p.length > 1 ? 0.5 : 0)
-    space[o + 13] = v.mode === Mode.Tram ? Shape.Tram : v.mode === Mode.Bus ? Shape.Bus : v.mode === Mode.Boat ? Shape.Boat : v.mode === Mode.Cable ? Shape.Cabin : v.mode === Mode.Funicular ? Shape.Slope : loco ? Shape.Loco : letter.endsWith("'") ? Shape.Double : Shape.Coach
-    space[o + 14] = loco ? LOCOMOTIVE : look
+    space[o + 12] = car?.length ?? step - (p.length > 1 ? 0.5 : 0)
+    space[o + 13] = v.mode === Mode.Tram ? Shape.Tram : v.mode === Mode.Bus ? Shape.Bus : v.mode === Mode.Boat ? Shape.Boat : v.mode === Mode.Cable ? Shape.Cabin : v.mode === Mode.Funicular ? Shape.Slope : kind === 'loco' ? Shape.Loco : kind === 'double' ? Shape.Double : Shape.Coach
+    space[o + 14] = look
     space[o + 15] = (i === 0 ? 1 : 0) + (i === p.length - 1 ? 2 : 0)
     space[o + 16] = under === 4 ? 1 : 0
     space[o + 17] = v.group
+    space[o + 18] = car?.design ?? -1
+    space[o + 19] = car?.turned ? 1 : 0
     names[n++] = v.key
   }
   return n

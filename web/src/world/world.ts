@@ -87,7 +87,7 @@ export class World {
     this.camera.up.set(0, 0, 1)
     this.frame = local(start.lon, start.lat)
     this.light = new Daylight(this.scene, this.renderer, shadows)
-    this.cars = new Cars(this.light)
+    this.cars = new Cars(this.light, this.touch || quality === 'low' ? 0.45 : 1)
     this.dots = dots()
     this.ropes = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x1b2024 }))
     this.ropes.frustumCulled = false
@@ -323,8 +323,8 @@ export class World {
       const key = s.vehicle.value!.key
       if (this.followed?.key !== key) {
         this.followed = { key, at: chosen.clone() }
-        if (chosen.distanceTo(target) > 6000) { this.jump = true; void this.goTo(toPlace(this.frame, chosen.x, chosen.y, chosen.z), 190).finally(() => { this.jump = false }) }
-        else if (this.distance() > 500 || chosen.distanceTo(target) > 200) this.fly(chosen.clone(), this.camera.position.clone().sub(target).setLength(Math.min(190, this.distance())), this.calm() ? 1 : 1500)
+        if (chosen.distanceTo(target) > 6000) { this.jump = true; void this.goTo(toPlace(this.frame, chosen.x, chosen.y, chosen.z), 120).finally(() => { this.jump = false }) }
+        else if (this.distance() > 500 || chosen.distanceTo(target) > 200) this.fly(chosen.clone(), this.camera.position.clone().sub(target).setLength(Math.min(120, this.distance())), this.calm() ? 1 : 1500)
       }
       const by = chosen.clone().sub(this.followed.at)
       this.followed.at.copy(chosen)

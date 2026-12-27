@@ -301,9 +301,12 @@ export class Fleet {
     return (px[e]! - px[e - 1]!) * (px[s + 1]! - px[s]!) + (py[e]! - py[e - 1]!) * (py[s + 1]! - py[s]!) > 0
   }
 
-  /** Centre and heading of every car, following the track. Trains that start, end or reverse stand on their own track. */
-  body(v: Vehicle, at: Spot): Car[] {
-    const scale = metresAt(at.y), { px, py } = this, half = v.length / 2
+  /**
+   * Centre and heading of every car, following the track. Trains that start, end or reverse stand on their own track.
+   * `made` gives the real cars: their lengths, and where they rest on the track ahead of and behind their middle.
+   */
+  body(v: Vehicle, at: Spot, made?: { length: number; pivots: [number, number] }[]): Car[] {
+    const length = made ? made.reduce((s, c) => s + c.length, 0) : v.length, scale = metresAt(at.y), { px, py } = this, half = length / 2
     // the line ahead of and behind the vehicle, in pieces between two points
     const walk = (dir: 1 | -1, need: number) => {
       const pieces: Piece[] = []
@@ -326,10 +329,10 @@ export class Fleet {
         k = before = dir > 0 ? this.pathStart[path]! : this.pathStart[path + 1]! - 1
       }
     }
-    const ahead = walk(1, v.length + 5), behind = walk(-1, v.length + 5), free = ahead.length ? ahead[ahead.length - 1]!.d1 : 0, back = behind.length ? behind[behind.length - 1]!.d1 : 0
+    const ahead = walk(1, length + 5), behind = walk(-1, length + 5), free = ahead.length ? ahead[ahead.length - 1]!.d1 : 0, back = behind.length ? behind[behind.length - 1]!.d1 : 0
     let front = half
     if (free < half) front = free
-    if (back < v.length - front) front = Math.min(v.length - back, Math.max(free, half))
+    if (back < length - front) front = Math.min(length - back, Math.max(free, half))
     const point = (s: number): Axle => {
       const line = s >= 0 ? ahead : behind, d = Math.abs(s)
       if (!line.length) return { x: at.x + (Math.cos(at.angle) * s) / scale, y: at.y + (Math.sin(at.angle) * s) / scale, path: this.patternPath[v.first + at.hop]!, vertex: at.vertex + at.along }
@@ -337,6 +340,14 @@ export class Fleet {
       while (i < line.length - 1 && line[i]!.d1 < d) i++
       const p = line[i]!, f = (d - p.d0) / (p.d1 - p.d0)
       return { x: p.x0 + (p.x1 - p.x0) * f, y: p.y0 + (p.y1 - p.y0) * f, path: p.path, vertex: Math.min(Math.max(p.k0, p.k1), Math.max(Math.min(p.k0, p.k1), p.k0 + (p.k1 - p.k0) * f)) }
+    }
+    if (made) {
+      let mid = front
+      return made.map((c, i) => {
+        mid -= (c.length + (i ? made[i - 1]!.length : 0)) / 2
+        const a = point(mid + c.pivots[0]), b = point(mid + c.pivots[1])
+        return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, angle: Math.atan2(a.y - b.y, a.x - b.x), front: a, rear: b }
+      })
     }
     const f = this.meta.formations[this.tripFormation[v.trip]!], n = Math.max(1, f ? f.cars.replace(/'/g, '').length : Math.round(v.length / CAR[v.group]!)), step = v.length / n, cars: Car[] = []
     for (let i = 0; i < n; i++) {

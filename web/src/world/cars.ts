@@ -2,9 +2,11 @@
 // colours are painted by the shader from the position on the body, so they stay sharp at any distance.
 import * as THREE from 'three'
 import { mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { LIVERIES } from './livery'
+import { DESIGNED, LIVERIES } from './livery'
 import type { Daylight } from './look'
 import { Shape, STRIDE3, type SceneFrame } from './scene'
+import { DESIGNS, pivots } from './stock'
+import { Lit, Units } from './units'
 
 type Outline = [number, number][]
 const enum Part { Shell, Dark, Metal }
@@ -94,7 +96,7 @@ const PAINT = /* glsl */ `
   float w = fwidth(vAt.x) + fwidth(vAt.y) + fwidth(vAt.z);
   float sides = smoothstep(.55, .75, abs(vFace.y)), ends = smoothstep(.45, .7, abs(vFace.x)) , up = smoothstep(.45, .75, vFace.z);
   int kind = int(vLook.x + .5); int coat = int(vLook.y + .5); float cabs = vLook.z, len = vLook.w, seed = fract(vSeed * 7.31);
-  vec3 body = uBody[coat], accent = uAccent[coat], band = uBand[coat], roof = uRoof[coat];
+  vec3 body = texelFetch(uCoats, ivec2(0, coat), 0).rgb, accent = texelFetch(uCoats, ivec2(1, coat), 0).rgb, band = texelFetch(uCoats, ivec2(2, coat), 0).rgb, roof = texelFetch(uCoats, ivec2(3, coat), 0).rgb;
   float x = vAt.x, z = vAt.z, tail = abs(x) - len * .5, glass = 0., lamp = 0.;
   vec3 paint = body;
   bool front = x > 0. && (cabs == 1. || cabs == 3.), back = x < 0. && (cabs == 2. || cabs == 3.);
@@ -129,7 +131,6 @@ const PAINT = /* glsl */ `
       glass = sides * span(z, low, high) * open * frames;
       paint = mix(paint, accent, sides * door * span(z, .45, high + .3));
       glass = mix(glass, sides * door * span(z, 1.25, high - .1) * (1. - span(abs(abs(x) - len * doorAt), -.04, .04)), sides * door);
-      paint = mix(paint, accent, sides * span(z, .5, .78) * float(kind == 0) * .85);
     }
     if (cab && kind != 5 && kind != 6) {
       float top = kind == 1 ? 3.5 : kind == 2 ? 2.95 : kind == 0 ? 2.92 : 2.75, sill = kind == 1 ? 2.05 : kind == 2 ? 2.0 : kind == 0 ? 1.62 : 1.15;
@@ -150,6 +151,8 @@ const PAINT = /* glsl */ `
 
 /** Beyond this many metres a car is smaller than a point, and dots stand for the vehicles. */
 const SIGHT = 5000
+/** Up to here trains show every detail, and up to there their real shape with fewer. */
+const FINE = 190, REAL = 1500
 
 export class Cars {
   readonly group = new THREE.Group()
@@ -157,15 +160,20 @@ export class Cars {
   private paint: THREE.MeshStandardMaterial
   private ghost: THREE.MeshBasicMaterial
   private hidden: THREE.InstancedMesh
-  constructor(light: Daylight) {
-    const list = (k: 'body' | 'accent' | 'band' | 'roof') => LIVERIES.map((l) => new THREE.Color(l[k]))
+  private units: Units
+  /** `reach`: share of the usual distances for detail, less on phones. */
+  constructor(light: Daylight, private reach = 1) {
+    this.units = new Units(light.night)
+    this.group.add(this.units.group)
+    const coats = new THREE.DataTexture(new Float32Array(LIVERIES.flatMap((l) => [l.body, l.accent, l.band, l.roof].flatMap((c) => [...new THREE.Color(c).toArray(), 1]))), 4, LIVERIES.length, THREE.RGBAFormat, THREE.FloatType)
+    coats.needsUpdate = true
     this.paint = new THREE.MeshStandardMaterial({ roughness: 0.42, metalness: 0.08, envMapIntensity: 0.9 })
     this.paint.onBeforeCompile = (s) => {
-      Object.assign(s.uniforms, { uBody: { value: list('body') }, uAccent: { value: list('accent') }, uBand: { value: list('band') }, uRoof: { value: list('roof') }, uNight: light.night })
+      Object.assign(s.uniforms, { uCoats: { value: coats }, uNight: light.night })
       s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float part; attribute vec4 look; attribute vec2 extra; varying vec3 vAt, vFace; flat varying vec4 vLook; varying float vPart, vSeed; flat varying int vTurnedFlag;')
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvAt = position * vec3(extra.x, 1., 1.); vFace = normal; vLook = look; vPart = part; vSeed = extra.y; vTurnedFlag = look.z < 0. ? 1 : 0; vLook.z = abs(look.z);')
       s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-        uniform vec3 uBody[${LIVERIES.length}], uAccent[${LIVERIES.length}], uBand[${LIVERIES.length}], uRoof[${LIVERIES.length}]; uniform float uNight;
+        uniform highp sampler2D uCoats; uniform float uNight;
         varying vec3 vAt, vFace; flat varying vec4 vLook; varying float vPart, vSeed; flat varying int vTurnedFlag;
         float span(float v, float a, float b) { float e = fwidth(v) * .7 + .008; return smoothstep(a - e, a + e, v) * (1. - smoothstep(b - e, b + e, v)); }
         // 1 between posts that stand every "pitch" metres and take up "share" of it; the average where they are too fine to see
@@ -204,24 +212,37 @@ export class Cars {
   /** Sets every car to its place at a moment between the two of the frame. */
   fill(f: SceneFrame, share: number, eye: THREE.Vector3, ghostColour: (group: number) => string) {
     const d = f.data, need = new Map<number, number>()
-    for (let i = 0; i < f.count; i++) { const id = modelOf(d[i * STRIDE3 + 13]!, d[i * STRIDE3 + 15]!); need.set(id, (need.get(id) ?? 0) + 1) }
+    const cabs = (o: number) => { const c = d[o + 18]!, back = d[o + 19] === 1; if (c < 0) return d[o + 15]!; const { nose, tail } = DESIGNS[c]!.plan; return (back ? tail : nose) ? ((back ? nose : tail) ? 3 : 1) : (back ? nose : tail) ? 2 : 0 }
+    for (let i = 0; i < f.count; i++) { const id = modelOf(d[i * STRIDE3 + 13]!, cabs(i * STRIDE3)); need.set(id, (need.get(id) ?? 0) + 1) }
     for (const [id, n] of need) this.model(id, n)
-    this.tally.clear()
+    this.tally.clear(); this.units.begin()
     let under = 0
     const { m, p, x, y, z } = this, up = new THREE.Vector3(0, 0, 1), colour = new THREE.Color()
     for (let i = 0; i < f.count; i++) {
-      const o = i * STRIDE3, at = (k: number) => d[o + k]! + (d[o + k + 6]! - d[o + k]!) * share, shape = d[o + 13]!, ends = d[o + 15]!, length = d[o + 12]!, livery = LIVERIES[d[o + 14]!]!
+      const o = i * STRIDE3, at = (k: number) => d[o + k]! + (d[o + k + 6]! - d[o + k]!) * share, shape = d[o + 13]!, ends = cabs(o), length = d[o + 12]!, design = d[o + 18]!, back = d[o + 19] === 1, coat = design < 0 ? d[o + 14]! : DESIGNED[design]!
       p.set((at(0) + at(3)) / 2, (at(1) + at(4)) / 2, (at(2) + at(5)) / 2)
-      if (p.distanceToSquared(eye) > SIGHT * SIGHT) continue
+      const away = p.distanceTo(eye)
+      if (away > SIGHT) continue
       x.set(at(0) - at(3), at(1) - at(4), at(2) - at(5))
       if (x.lengthSq() < 1e-6) x.set(1, 0, 0)
       x.normalize()
       if (shape === Shape.Cabin || shape === Shape.Slope) { x.z = 0; x.normalize() }
+      if (design >= 0) {
+        // the middle of the car lies where its measurements say, not half way between its bogies
+        const plan = DESIGNS[design]!.plan, [a, b] = pivots({ design, turned: back })
+        p.addScaledVector(x, -(a + b) / 2)
+        if (!d[o + 16] && away < REAL * this.reach) {
+          const ahead = d[o + 15]! & 1 ? Lit.White : Lit.Off, behind = d[o + 15]! & 2 ? Lit.Red : Lit.Off
+          this.axis.copy(x); if (back) this.axis.negate()
+          y.crossVectors(up, this.axis).normalize(); z.crossVectors(this.axis, y); m.makeBasis(this.axis, y, z); m.setPosition(p)
+          if (this.units.add(design, away < FINE * this.reach + plan.length / 2, m, back ? behind + 3 * ahead : ahead + 3 * behind, (f.keys[i]! % 97) / 97)) continue
+        }
+      }
       // a car with its cab at the rear is the same model turned around
       const turned = ends === 2 && shape !== Shape.Loco && shape !== Shape.Bus && shape !== Shape.Slope && shape !== Shape.Boat && shape !== Shape.Cabin
       if (turned) x.negate()
       y.crossVectors(up, x).normalize(); z.crossVectors(x, y)
-      const s = length / nominal(shape), wide = livery.narrow && shape === Shape.Coach ? 0.93 : 1
+      const s = length / nominal(shape), wide = design >= 0 && DESIGNS[design]!.plan.gauge && shape !== Shape.Double ? 0.93 : 1
       m.makeBasis(x, y, z); m.scale(this.tmp.set(s, wide, wide)); m.setPosition(p)
       if (d[o + 16]) {
         if (under < this.hidden.instanceMatrix.count) { m.scale(this.tmp.set(nominal(shape), 1, 1)); this.hidden.setMatrixAt(under, m); this.hidden.setColorAt(under++, colour.set(ghostColour(d[o + 17]!))) }
@@ -230,7 +251,7 @@ export class Cars {
       const id = modelOf(shape, ends), mesh = this.models.get(id)!, k = this.tally.get(id) ?? 0
       this.tally.set(id, k + 1)
       mesh.setMatrixAt(k, m)
-      mesh.geometry.attributes.look!.setXYZW(k, shape, d[o + 14]!, shape === Shape.Loco || shape === Shape.Bus || shape === Shape.Slope ? 3 : turned ? -1 : ends, length)
+      mesh.geometry.attributes.look!.setXYZW(k, shape, coat, shape === Shape.Loco || shape === Shape.Bus || shape === Shape.Slope ? 3 : turned ? -1 : ends, length)
       mesh.geometry.attributes.extra!.setXY(k, s, (f.keys[i]! % 97) / 97)
     }
     for (const [id, mesh] of this.models) {
@@ -238,10 +259,11 @@ export class Cars {
       if (!mesh.count) continue
       mesh.instanceMatrix.needsUpdate = true; mesh.geometry.attributes.look!.needsUpdate = true; mesh.geometry.attributes.extra!.needsUpdate = true
     }
+    this.units.end()
     this.hidden.count = under
     if (under) { this.hidden.instanceMatrix.needsUpdate = true; this.hidden.instanceColor!.needsUpdate = true }
   }
-  private tmp = new THREE.Vector3()
+  private tmp = new THREE.Vector3(); private axis = new THREE.Vector3()
 
-  dispose() { for (const m of this.models.values()) { m.geometry.dispose(); m.dispose() } this.paint.dispose(); this.ghost.dispose(); this.hidden.geometry.dispose(); this.hidden.dispose() }
+  dispose() { this.units.dispose(); for (const m of this.models.values()) { m.geometry.dispose(); m.dispose() } this.paint.dispose(); this.ghost.dispose(); this.hidden.geometry.dispose(); this.hidden.dispose() }
 }

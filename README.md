@@ -8,6 +8,8 @@ Every train, tram, bus, boat and cable car in Switzerland, moving on its real ro
 - **The whole network at once:** around 4,500 vehicles on a weekday morning.
 - **3D anywhere in the country:** real terrain, aerial photo and buildings, surveyed tracks with bridges and
   overhead line, every vehicle to scale. Click a train and the camera goes along.
+- **Real trains in 3D:** some 40 types, from the Giruno to the Capricorn, with their own length, doors, windows,
+  bogies and fronts. On the map they stay simple coloured shapes.
 - **Boards:** departures, arrivals and local transport for every stop, with platforms.
 - **Any vehicle:** route, stops, calculated speed and, for SBB trains, the planned formation.
 - **Time control:** live Swiss time, any day of the timetable, 1×, 10× or 60×.
@@ -15,6 +17,8 @@ Every train, tram, bus, boat and cable car in Switzerland, moving on its real ro
 
 The simulation shows the plan, not live positions or delays. Positions between two stops are calculated.
 What comes next is in [the plan](docs/PLAN.md).
+
+![A panorama train of the Rhaetian Railway leaving St. Moritz](docs/images/view-3d-trains.jpg)
 
 ![Following an InterRegio out of Bern](docs/images/view-3d-bern.jpg)
 
