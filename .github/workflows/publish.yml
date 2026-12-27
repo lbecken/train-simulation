@@ -41,13 +41,13 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: web/public/data
-          key: data-${{ hashFiles('pipeline/*.py', 'pipeline/*.cpp') }}-none
-          restore-keys: data-${{ hashFiles('pipeline/*.py', 'pipeline/*.cpp') }}-
+          key: data-${{ hashFiles('pipeline/*.py', 'pipeline/*.cpp', 'pipeline/*.hpp') }}-none
+          restore-keys: data-${{ hashFiles('pipeline/*.py', 'pipeline/*.cpp', 'pipeline/*.hpp') }}-
       - run: pipeline/build.sh
       - uses: actions/cache/save@v4
         with:
           path: web/public/data
-          key: data-${{ hashFiles('pipeline/*.py', 'pipeline/*.cpp') }}-${{ github.run_id }}
+          key: data-${{ hashFiles('pipeline/*.py', 'pipeline/*.cpp', 'pipeline/*.hpp') }}-${{ github.run_id }}
 
   site:
     needs: data
@@ -65,8 +65,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: web/public/data
-          key: data-${{ hashFiles('pipeline/*.py', 'pipeline/*.cpp') }}-none
-          restore-keys: data-${{ hashFiles('pipeline/*.py', 'pipeline/*.cpp') }}-
+          key: data-${{ hashFiles('pipeline/*.py', 'pipeline/*.cpp', 'pipeline/*.hpp') }}-none
+          restore-keys: data-${{ hashFiles('pipeline/*.py', 'pipeline/*.cpp', 'pipeline/*.hpp') }}-
       - uses: actions/setup-node@v7
         with:
           node-version: 24

@@ -46,7 +46,7 @@ if __name__ == "__main__":
     new = json.loads((fresh / "info.json").read_text())
     old = json.loads((published / "info.json").read_text()) if (published / "info.json").exists() else None
     quality = report(work)
-    sizes = {n: (fresh / n).stat().st_size for n in ("main.sns", "bus.sns", "lines.sns", "border.json")}
+    sizes = {n: (fresh / n).stat().st_size for n in ("main.sns", "bus.sns", "lines.sns", "relief.sns", "tracks.bin", "tracks.json", "border.json")}
     found = problems(new, old, quality, datetime.date.today(), sizes)
     for f in found:
         print("REJECTED:", f)

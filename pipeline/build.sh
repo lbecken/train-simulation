@@ -47,16 +47,19 @@ open_sbb() {
   get codes.csv "$sbb/dienststellen-gemass-opentransportdataswiss/exports/csv?delimiter=%3B&where=abbreviation%20is%20not%20null&select=number,abbreviation,designationofficial"
 }
 
+survey() { "$python" "$here/survey.py" "$src" "$work"; }
+
 compile() { g++ -O2 -std=c++17 -o "$work/matcher" "$here/matcher.cpp" -lz -lpthread; }
 
 open_sbb
 jobs=()
-for step in timetable network compile; do $step & jobs+=($!); done
+for step in timetable network survey compile; do $step & jobs+=($!); done
 for job in "${jobs[@]}"; do wait "$job"; done
 
-(cd "$work" && ./matcher network.osm.pbf stops.tsv patterns.tsv matched places.tsv)
+(cd "$work" && ./matcher network.osm.pbf stops.tsv patterns.tsv matched places.tsv survey.bin)
 "$python" "$here/pack.py" "$work" "$work/out" "$src/formations.csv" "$src/codes.csv"
+"$python" "$here/scenery.py" "$work" "$work/out"
 "$python" "$here/validate.py" "$work" "$work/out" "$data"
 mkdir -p "$data"
-cp "$work"/out/{main.sns,bus.sns,lines.sns,border.json,info.json} "$data/"
+cp "$work"/out/{main.sns,bus.sns,lines.sns,relief.sns,tracks.bin,tracks.json,border.json,info.json} "$data/"
 echo "data published to web/public/data"

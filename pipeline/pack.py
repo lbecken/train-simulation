@@ -149,6 +149,7 @@ def pack(work, out, formation_csv, codes_csv, pack_name):
         p_len.append(0)
         p_start.append(p_start[-1] + len(tails[i]))
     ends = np.where(ends >= 0, np.searchsorted(wanted, np.maximum(ends, 0)) + len(ids), -1)
+    np.save(f"{work}/{pack_name}.paths.npy", np.concatenate([ids, wanted + len(head)]))  # for scenery.py
     p_xy, p_frac = np.concatenate(p_xy), np.concatenate(p_frac)
 
     # how important each station is, so the map can label the important ones first: calls per day,
