@@ -52,7 +52,7 @@ interface Piece { x0: number; y0: number; x1: number; y1: number; d0: number; d1
 
 export interface Vehicle {
   key: number; trip: number; mode: number; group: number; first: number; count: number
-  arr: Float64Array; dep: Float64Array; length: number; cursor: number
+  arr: Float64Array; dep: Float64Array; length: number; cursor: number; pace?: { hop: number; at: Float64Array }
 }
 
 /** All services of one timetable day. `from` and `until` say when each vehicle is on the map, in seconds. */
@@ -72,7 +72,7 @@ export class Fleet {
   readonly stationName; readonly stationX: Float64Array; readonly stationY: Float64Array; readonly stationVisits; readonly stationUic
   readonly stopStation; readonly stopPlatform
   readonly patternMode; readonly patternStart; readonly patternStop; readonly patternPath
-  readonly pathStart; readonly pathTime; readonly px: Float64Array; readonly py: Float64Array; readonly pathLength; readonly pathBefore; readonly pathAfter
+  readonly pathStart; readonly pathTime; readonly pathBase; readonly px: Float64Array; readonly py: Float64Array; readonly pathLength; readonly pathBefore; readonly pathAfter
   readonly timeStart; readonly timeValue; readonly timeEnd: Int32Array
   readonly label; readonly labels: number; readonly labelGroup: Uint8Array
   readonly service; readonly serviceBytes: number
@@ -92,7 +92,7 @@ export class Fleet {
     this.stationX = Float64Array.from(i32('stationLon'), (v) => lonToX(v / 1e6)); this.stationY = Float64Array.from(i32('stationLat'), (v) => latToY(v / 1e6))
     this.stopStation = i32('stopStation'); this.stopPlatform = i32('stopPlatform')
     this.patternMode = file.get('patternMode'); this.patternStart = i32('patternStart'); this.patternStop = i32('patternStop'); this.patternPath = i32('patternPath')
-    this.pathStart = i32('pathStart'); this.pathTime = file.get('pathTime') as Uint16Array; this.pathLength = i32('pathLength'); this.pathBefore = i32('pathBefore'); this.pathAfter = i32('pathAfter')
+    this.pathStart = i32('pathStart'); this.pathTime = file.get('pathTime') as Uint16Array; this.pathLength = i32('pathLength'); this.pathBase = file.get('pathBase') as Uint16Array; this.pathBefore = i32('pathBefore'); this.pathAfter = i32('pathAfter')
     this.px = Float64Array.from(i32('pathLon'), (v) => lonToX(v / 1e6)); this.py = Float64Array.from(i32('pathLat'), (v) => latToY(v / 1e6))
     this.timeStart = i32('timeStart'); this.timeValue = file.get('timeValue') as Uint16Array
     this.timeEnd = new Int32Array(this.timeStart.length - 1)
@@ -181,33 +181,41 @@ export class Fleet {
       return Math.abs(near - planned) <= 150 ? near : -1
     }
     const metres = (i: number) => { const p = this.patternPath[first + i]!; return p < 0 ? 0 : this.pathLength[p]! }
-    // stops that share a minute get a part of it that matches the distance between them
-    for (let i = 0; i < count;) {
-      const minute = m[2 * i + 1]!
-      let j = i + 1
-      while (j < count && m[2 * j]! === minute && m[2 * j + 1]! === minute) j++
-      let total = 0
-      for (let k = i; k < Math.min(j, count - 1); k++) total += metres(k) + 60
-      const span = (j < count ? m[2 * j]! - minute : 1) * 60
-      for (let k = i, d = 0; k < j; k++) { dep[k] = minute * 60 + Math.min(59, total ? (span * d) / total : 0); d += metres(k) + 60 }
-      i = j
-    }
-    const dwell = DWELL[mode]!, brisk = BRISK[mode]!
+    // seconds the ride takes at least: the technical running time on rails, a brisk average elsewhere
+    const run = (i: number) => { const p = this.patternPath[first + i]!; return p >= 0 && (mode === Mode.Train || mode === Mode.Tram) ? this.pathBase[p]! : metres(i) / BRISK[mode]! }
+    // The timetable prints whole minutes, so a departure lies somewhere within its minute, unless its seconds are known.
+    const dwell = DWELL[mode]!, low = new Float64Array(count), high = new Float64Array(count), least = new Float64Array(count)
     for (let i = 0; i < count; i++) {
       const e = exact(i, 1, m[2 * i + 1]! * 60)
-      if (e >= 0) dep[i] = e
-      if (!i) continue
-      // a tight minute may run late into the next one, but never past the printed minute if it can be avoided
-      const need = dep[i - 1]! + metres(i - 1) / brisk + dwell * 0.5
-      if (e < 0 && dep[i]! < need) dep[i] = Math.max(dep[i]!, Math.min(need, m[2 * i + 1]! * 60 + 59))
-      if (dep[i]! < dep[i - 1]! + 8) dep[i] = dep[i - 1]! + 8
+      low[i] = e >= 0 ? e : m[2 * i + 1]! * 60
+      high[i] = e >= 0 ? e : low[i]! + 59
+      if (i) least[i] = run(i - 1) + dwell * 0.5
+    }
+    // Each stop is left as early as the ride allows. Where that is later than its minute, the stretch since the last
+    // stop with time to spare is ridden faster, all of it by the same share, instead of one short hop being rushed.
+    const ride = (from: number, to: number, share: number) => {
+      let fits = true
+      for (let i = from + 1; i <= to; i++) { dep[i] = Math.max(low[i]!, dep[i - 1]! + least[i]! * share); if (dep[i]! > high[i]! + 1e-6) fits = false }
+      return fits
+    }
+    dep[0] = low[0]!
+    for (let i = 1, free = 0; i < count; i++) {
+      dep[i] = Math.max(low[i]!, dep[i - 1]! + least[i]!)
+      if (dep[i]! > high[i]!) {
+        // some request stops have the same minute although kilometres apart: then it is rather a little late than too fast
+        let good = 0.8, bad = 1
+        for (let r = 0; r < 12; r++) { const share = (good + bad) / 2; if (ride(free, i, share)) good = share; else bad = share }
+        ride(free, i, good)
+        if (dep[i]! < dep[i - 1]! + 8) dep[i] = dep[i - 1]! + 8
+        free = i
+      } else if (dep[i] === low[i]) free = i
     }
     arr[0] = dep[0]!
     for (let i = 1; i < count; i++) {
-      const prev = dep[i - 1]!, gap = dep[i]! - prev, a = m[2 * i]!, waits = m[2 * i + 1]! > a
-      let t = waits ? exact(i, 0, a * 60) : -1
-      if (t < 0) t = waits ? a * 60 : i === count - 1 ? Math.max(a * 60, dep[i]!) : dep[i]! - Math.min(dwell, gap * 0.35)
-      arr[i] = Math.min(Math.max(t, prev + Math.min(20, gap * 0.6)), dep[i]!)
+      const prev = dep[i - 1]!, gap = dep[i]! - prev, a = m[2 * i]! * 60, waits = m[2 * i + 1]! * 60 > a, e = waits ? exact(i, 0, a) : -1, latest = dep[i]! - Math.min(dwell * 0.5, gap * 0.2)
+      // with time to spare the doors stay open for the usual time, otherwise at least half of it
+      const t = e >= 0 ? e : waits ? Math.max(a, prev + run(i - 1)) : i === count - 1 ? dep[i]! : Math.max(dep[i]! - dwell, prev + run(i - 1))
+      arr[i] = Math.min(Math.max(t, prev + Math.min(20, gap * 0.6)), i === count - 1 ? dep[i]! : latest)
     }
     const group = this.labelGroup[this.tripLabel[trip]!]!, f = this.meta.formations[form]
     return { key: makeKey(this.pack, trip, day), trip, mode, group, first, count, arr, dep, length: f ? f.length : TYPICAL[group]!, cursor: 0 }
@@ -229,6 +237,29 @@ export class Fleet {
     for (const key of this.active.keys()) if (!seen.has(key)) this.active.delete(key)
   }
 
+  /**
+   * Seconds after departure at which a ride of `time` seconds passes each vertex of a path. The stored profile is the
+   * fastest one the track allows. With time to spare a train keeps to a lower top speed; if the timetable is tighter
+   * than the profile, which whole minutes can cause on short rides, everything is a little faster.
+   */
+  private pace(path: number, time: number): Float64Array {
+    const a = this.pathStart[path]!, n = this.pathStart[path + 1]! - a, base = this.pathBase[path]!, out = new Float64Array(n)
+    if (time <= base || !base) { for (let k = 0; k < n; k++) out[k] = (this.pathTime[a + k]! / 65535) * time; return out }
+    const way = new Float64Array(n), took = new Float64Array(n)
+    let total = 0, top = 0
+    for (let k = 1; k < n; k++) {
+      way[k] = Math.hypot(this.px[a + k]! - this.px[a + k - 1]!, this.py[a + k]! - this.py[a + k - 1]!) * metresAt(this.py[a + k]!)
+      took[k] = ((this.pathTime[a + k]! - this.pathTime[a + k - 1]!) / 65535) * base
+      total += way[k]!; top = Math.max(top, way[k]! / Math.max(took[k]!, 0.01))
+    }
+    let slow = total / time, fast = top
+    for (let r = 0; r < 16; r++) { const v = (slow + fast) / 2; let s = 0; for (let k = 1; k < n; k++) s += Math.max(took[k]!, way[k]! / v); if (s > time) slow = v; else fast = v }
+    for (let k = 1; k < n; k++) out[k] = out[k - 1]! + Math.max(took[k]!, way[k]! / slow)
+    const fit = time / out[n - 1]!
+    for (let k = 1; k < n; k++) out[k]! *= fit
+    return out
+  }
+
   /** Position at `t` seconds after midnight of the vehicle's own day. Null while it is outside the mapped area. */
   locate(v: Vehicle, t: number): Spot | null {
     const last = v.count - 1
@@ -245,11 +276,12 @@ export class Fleet {
       const k = atEnd ? b - 1 : a
       return this.spot(k, atEnd ? 1 : 0, hop, true)
     }
-    const f = ((t - v.dep[i]!) / (v.arr[i + 1]! - v.dep[i]!)) * 65535
-    let lo = a, hi = b
-    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (this.pathTime[mid]! <= f) lo = mid; else hi = mid }
-    const t0 = this.pathTime[lo]!, t1 = this.pathTime[lo + 1]!
-    return this.spot(lo, t1 > t0 ? Math.min(1, (f - t0) / (t1 - t0)) : 0, hop, false)
+    if (v.pace?.hop !== hop) v.pace = { hop, at: this.pace(path, v.arr[i + 1]! - v.dep[i]!) }
+    const f = t - v.dep[i]!, { at } = v.pace
+    let lo = 0, hi = b - a
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (at[mid]! <= f) lo = mid; else hi = mid }
+    const t0 = at[lo]!, t1 = at[lo + 1]!
+    return this.spot(a + lo, t1 > t0 ? Math.min(1, (f - t0) / (t1 - t0)) : 0, hop, false)
   }
 
   private spot(k: number, along: number, hop: number, standing: boolean): Spot {

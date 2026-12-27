@@ -9,10 +9,10 @@
    "stations": 3427,
    "stops": 6539,
    "paths": 17799,
-   "vertices": 2325785,
+   "vertices": 2249418,
    "repaired": 5,
    "exactSeconds": 13317,
-   "bytes": 5940249
+   "bytes": 5817956
   },
   "bus": {
    "services": 971100,
@@ -23,7 +23,7 @@
    "vertices": 1581367,
    "repaired": 2,
    "exactSeconds": 0,
-   "bytes": 9702782
+   "bytes": 9784090
   }
  },
  "network": {
@@ -38,7 +38,7 @@
    "straight": 0.17,
    "none": 0.35,
    "detour": 0.0,
-   "too_slow": 1.68
+   "too_slow": 0.25
   },
   "tram": {
    "hops": 18639,

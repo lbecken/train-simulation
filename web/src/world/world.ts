@@ -63,6 +63,7 @@ export class World {
   private running = true
   private followed: { key: number; at: THREE.Vector3 } | null = null
   private jump = false
+  private lift = 0
   private touch = matchMedia('(pointer: coarse)').matches
   private watch: ResizeObserver
   private undo: (() => void)[] = []
@@ -256,9 +257,18 @@ export class World {
     this.controls.target.applyMatrix4(m); this.camera.position.applyMatrix4(m); this.camera.quaternion.premultiply(turn)
     if (this.followed) this.followed.at.applyMatrix4(m)
     for (const tile of this.tracks.values()) if (tile !== 'loading') tile.group.matrix.fromArray(between(tile.at, next))
-    this.ropes.visible = false; this.round = 0
-    this.stream.frame = null
-    this.stream.reset()
+    if (this.ropes.geometry.attributes.position) this.ropes.geometry.applyMatrix4(m)
+    for (const n of this.names) n.at.applyMatrix4(m)
+    this.floor = this.level = null; this.round = 0
+    this.stream.stale = true
+  }
+
+  /** Vehicles computed for an earlier origin are moved over, so that none disappears when the origin moves. */
+  private carry(f: SceneFrame) {
+    if (f.at.lon === this.frame.lon && f.at.lat === this.frame.lat) return
+    const m = new THREE.Matrix4().fromArray(between(local(f.at.lon, f.at.lat), this.frame)), p = new THREE.Vector3()
+    for (let i = 0; i < f.count; i++) for (let k = i * STRIDE3; k < i * STRIDE3 + 12; k += 3) p.fromArray(f.data, k).applyMatrix4(m).toArray(f.data, k)
+    f.at = { lon: this.frame.lon, lat: this.frame.lat }
   }
 
   private label(here: Place) {
@@ -301,7 +311,9 @@ export class World {
       this.camera.position.copy(target).add(new THREE.Vector3().lerpVectors(f.offset0, f.offset1, k))
       if (t === 1) this.flight = null
     }
-    const frame = this.stream.frame, share = this.stream.share(), chosen = s.vehicle.value && frame ? this.spot(frame, s.vehicle.value.key, share) : null
+    const frame = this.stream.frame
+    if (frame) this.carry(frame)
+    const share = this.stream.share(), chosen = s.vehicle.value && frame ? this.spot(frame, s.vehicle.value.key, share) : null
     if (chosen && s.follow.value) {
       const key = s.vehicle.value!.key
       if (this.followed?.key !== key) {
@@ -318,7 +330,11 @@ export class World {
 
     if (real - this.checked > 120) { this.checked = real; void this.ground(this.camera.position.x, this.camera.position.y).then((z) => { this.floor = z }); void this.ground(target.x, target.y).then((z) => { this.level = z }) }
     if (this.level !== null && !this.followed && !this.flight) { const by = (this.level + 2 - target.z) * Math.min(1, gap / 250); target.z += by; this.camera.position.z += by }
-    if (this.floor !== null && this.camera.position.z < this.floor + 3) this.camera.position.z = this.floor + 3
+    // over a hill the camera is lifted, and it comes down again behind it
+    const low = this.camera.position.z - this.lift, want = this.floor === null ? this.lift : Math.max(0, this.floor + 3 - low)
+    this.lift += (want - this.lift) * Math.min(1, gap / 200)
+    if (this.lift < 0.01) this.lift = 0
+    this.camera.position.z = low + this.lift
     this.controls.update()
 
     const distance = this.distance(), close = distance < 2600
@@ -333,7 +349,7 @@ export class World {
     this.camera.updateMatrixWorld()
     this.terrain.update()
     if (this.houses.group.visible) this.houses.update()
-    if (frame && frame.at.lon === this.frame.lon) { this.cars.fill(frame, share, this.camera.position, (g) => colourOf(g, s.dark.value)); this.mark(frame, share) }
+    if (frame) { this.cars.fill(frame, share, this.camera.position, (g) => colourOf(g, s.dark.value)); this.mark(frame, share) }
     this.pin(chosen)
     this.renderer.shadowMap.needsUpdate = this.state.pictures % 2 === 0
     this.renderer.render(this.scene, this.camera)
@@ -394,7 +410,8 @@ export class World {
 
   private nearest(px: number, py: number, reach: number) {
     const f = this.stream.frame
-    if (!f || f.at.lon !== this.frame.lon) return 0
+    if (!f) return 0
+    this.carry(f)
     const w = this.box.clientWidth, h = this.box.clientHeight, share = this.stream.share(), a = new THREE.Vector3(), b = new THREE.Vector3()
     let best = 0, least = reach
     for (let i = 0; i < f.count; i++) {

@@ -172,8 +172,8 @@ struct Cand { uint32_t e; float off, snap; };
 struct ModeCfg { int net; float rad[4]; int k; float vmax, maxturn, reverse, tolLat, tolLon, acc, lat; float cls[6]; };
 //                          net   search radii (m)        k  m/s turn  rev  tolerances acc  lateral  rail tram subw funi road ferry
 static const ModeCfg CFG[MODES] = {
-    /*TRAIN*/ {RAIL, {40, 120, 350, 900}, 8, 70, 1.0f, 150, .3f, 12, .5f, .8f, {1, 1.5f, 1.5f, 4, 0, 0}},
-    /*TRAM*/ {RAIL, {30, 80, 200, 500}, 6, 28, 1.7f, 150, .6f, 8, .9f, 1.f, {1.4f, 1, 1, 6, 0, 0}},
+    /*TRAIN*/ {RAIL, {40, 120, 350, 900}, 8, 70, 1.0f, 150, .3f, 12, .85f, 1.6f, {1, 1.5f, 1.5f, 4, 0, 0}},
+    /*TRAM*/ {RAIL, {30, 80, 200, 500}, 6, 28, 1.7f, 150, .6f, 8, .9f, 1.1f, {1.4f, 1, 1, 6, 0, 0}},
     /*BUS*/ {ROAD, {25, 60, 150, 500}, 4, 28, 9, 45, 1.6f, 9, 1.f, 1.6f, {0, 0, 0, 0, 1, 0}},
     /*BOAT*/ {WATER, {150, 400, 900, 1500}, 5, 6.1f, 9, 60, 6, 20, .15f, 9, {0, 0, 0, 0, 0, 1}},
     /*FUNI*/ {RAIL, {60, 150, 300, 500}, 3, 28, 1.2f, 1, .5f, 8, .4f, 9, {3, 3, 3, 1, 0, 0}},
@@ -270,6 +270,24 @@ static std::vector<P> thin(const std::vector<P>& p, double tolerance) {
 
 struct Path { uint8_t mode, straight; float len, tmin; std::vector<P> p; std::vector<uint16_t> f; std::vector<Knot> h; };
 
+// Direction of a line as a function of the distance along it. Maps draw a curve as a chain of straight pieces, so the
+// turn at each corner is spread over the halves of the pieces next to it; otherwise every corner looks like a sharp bend.
+struct Heading {
+  std::vector<double> at, sum;
+  Heading(const std::vector<P>& p) {
+    double s = 0, h = 0; at = {-1e9}; sum = {0};
+    for (size_t i = 1; i < p.size(); i++) {
+      double l = dist(p[i - 1], p[i]); s += l; if (i + 1 == p.size() || l < .01) continue;
+      size_t j = i + 1; while (j + 1 < p.size() && dist(p[i], p[j]) < .01) j++;
+      double m = dist(p[i], p[j]), turn = std::remainder(std::atan2(p[j].y - p[i].y, p[j].x - p[i].x) - std::atan2(p[i].y - p[i - 1].y, p[i].x - p[i - 1].x), 2 * M_PI);
+      double a = std::max(at.back(), s - std::min(l / 2, m)), b = s + std::min(m / 2, l);
+      at.push_back(a); sum.push_back(h); at.push_back(std::max(a + .01, b)); sum.push_back(h += turn);
+    }
+    at.push_back(1e9); sum.push_back(h);
+  }
+  double operator()(double x) const { size_t i = std::upper_bound(at.begin(), at.end(), x) - at.begin(); if (i == 0) return sum[0]; if (i == at.size()) return sum.back(); double w = at[i] - at[i - 1]; return w > 0 ? sum[i - 1] + (sum[i] - sum[i - 1]) * (x - at[i - 1]) / w : sum[i]; }
+};
+
 // Speed profile along the line, then the fewest vertices that keep both the shape and the timing.
 static void finish(Path& o, std::vector<P> p, std::vector<float> v) {
   o.h = profile(p); const auto& c = CFG[o.mode]; std::vector<P> d; std::vector<float> lim; const double step = o.mode == BOAT || o.mode == CABLE ? 60 : 12; std::vector<uint8_t> corner;
@@ -277,6 +295,8 @@ static void finish(Path& o, std::vector<P> p, std::vector<float> v) {
   d.push_back(p.back()); lim.push_back(v.back()); size_t n = d.size(); if (n < 2) { d.push_back(d[0]); lim.push_back(1); n = 2; }
   std::vector<double> s(n, 0), t(n, 0), u(n); for (size_t i = 1; i < n; i++) s[i] = s[i - 1] + dist(d[i - 1], d[i]);
   for (size_t i = 0; i < n; i++) { u[i] = std::min(lim[i], i ? lim[i - 1] : lim[i]); if (i && i + 1 < n && c.lat < 9) { size_t a = i > 2 ? i - 2 : 0, b = std::min(n - 1, i + 2); double th = std::fabs(std::remainder(std::atan2(d[b].y - d[i].y, d[b].x - d[i].x) - std::atan2(d[i].y - d[a].y, d[i].x - d[a].x), 2 * M_PI)), R = (s[b] - s[a]) / 2 / std::max(th, 1e-4); u[i] = std::min(u[i], std::max(2.2, std::sqrt(c.lat * R))); } }
+  // on rails: v = 4.6 * sqrt(R) km/h, measured over the way covered in about three seconds
+  if (o.mode == TRAIN || o.mode == TRAM) { Heading h(p); for (size_t i = 0; i < n; i++) { u[i] = std::min(lim[i], i ? lim[i - 1] : lim[i]); double w = std::min(120., std::max(20., u[i] * 1.6)), k = std::fabs(h(s[i] + w) - h(s[i] - w)) / (2 * w); if (k > 1e-6) u[i] = std::min(u[i], std::max(2.2, std::sqrt(c.lat / k))); } }
   u[0] = u[n - 1] = .4; for (size_t i = 1; i < n; i++) u[i] = std::min(u[i], std::sqrt(u[i - 1] * u[i - 1] + 2 * c.acc * (s[i] - s[i - 1]))); for (size_t i = n - 1; i--;) u[i] = std::min(u[i], std::sqrt(u[i + 1] * u[i + 1] + 2 * c.acc * (s[i + 1] - s[i])));
   for (size_t i = 1; i < n; i++) t[i] = t[i - 1] + 2 * (s[i] - s[i - 1]) / (u[i] + u[i - 1]);
   o.len = s[n - 1]; o.tmin = t[n - 1]; std::vector<uint8_t> keep(n, 0); keep[0] = keep[n - 1] = 1; std::vector<std::pair<size_t, size_t>> st{{0, n - 1}};

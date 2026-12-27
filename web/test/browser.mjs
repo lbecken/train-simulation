@@ -97,15 +97,16 @@ async function three() {
   const s = await state()
   check('3D shows terrain, buildings, tracks and vehicles', s.tracks > 1 && s.cars > 50 && s.terrain > 40 && s.houses > 0 && s.failed === 0, JSON.stringify(s))
   // every rail vehicle in the open must stand on a drawn rail: compare its axles with the nearest rail
-  const off = await p.evaluate(() => {
+  const standing = () => p.evaluate(() => {
     const w = window.world, f = w.stream.frame, rails = []
     for (const t of w.tracks.values()) if (t !== 'loading') { const m = t.group.matrix.elements, g = t.near[0]?.geometry; if (g) for (let i = 0, a = g.attributes.position; i < a.count; i += 2) { const x = a.getX(i), y = a.getY(i), z = a.getZ(i); rails.push(m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]) } }
     const cells = new Map(), key = (x, y) => Math.round(x / 40) + ',' + Math.round(y / 40)
     for (let i = 0; i < rails.length; i += 3) { const k = key(rails[i], rails[i + 1]); if (!cells.has(k)) cells.set(k, []); cells.get(k).push(i) }
     const out = []
-    for (let i = 0; i < f.count; i++) { const o = i * 18, d = f.data; if (d[o + 13] > 2 || d[o + 16] || Math.hypot(d[o], d[o + 1]) > 1200) continue; let best = Infinity; for (const j of cells.get(key(d[o], d[o + 1])) ?? []) if (Math.hypot(rails[j] - d[o], rails[j + 1] - d[o + 1]) < 12) best = Math.min(best, Math.abs(rails[j + 2] - d[o + 2])); if (best < Infinity) out.push(best) }
+    for (let i = 0; i < f.count; i++) { const o = i * 18, d = f.data; if (d[o + 13] > 2 || d[o + 16] || Math.hypot(d[o] - w.controls.target.x, d[o + 1] - w.controls.target.y) > 1200) continue; let best = Infinity; for (const j of cells.get(key(d[o], d[o + 1])) ?? []) if (Math.hypot(rails[j] - d[o], rails[j + 1] - d[o + 1]) < 12) best = Math.min(best, Math.abs(rails[j + 2] - d[o + 2])); if (best < Infinity) out.push(best) }
     out.sort((a, b) => a - b); return [out.length, out[out.length >> 1], out[Math.floor(out.length * 0.95)]]
   })
+  const off = await standing()
   check('trains stand on the rails', off[0] > 20 && off[1] < 0.15 && off[2] < 0.6, `${off[0]} cars, height off by ${off[1]?.toFixed(2)} m in the middle, ${off[2]?.toFixed(2)} m at worst`)
   // click the train nearest to the middle of the free part of the picture
   const car = await p.evaluate(() => {
@@ -137,6 +138,16 @@ async function three() {
   await p.waitForTimeout(2500)
   const far = await p.evaluate(() => { const w = window.world; return [w.where().lon, w.followed ? w.followed.at.distanceTo(w.controls.target) : -1, w.where().distance] })
   check('a train at the other end of the country can be followed', far[0] < 6.7 && far[1] >= 0 && far[1] < 30, far.map((x) => x.toFixed(2)).join(' '))
+  // the origin of the scene moves along on long rides: nothing may vanish, jump or leave the rails
+  const moved = await p.evaluate(async () => {
+    const w = window.world, before = w.where(), sign = w.names.find((n) => n.hit), side = sign?.at.distanceTo(w.controls.target), count = w.stream.frame.count
+    w.rebase({ lon: before.lon + 0.12, lat: before.lat + 0.06 })
+    await new Promise((d) => { const n = w.state.pictures, t = setInterval(() => { if (w.state.pictures > n) { clearInterval(t); d() } }, 5) })
+    const after = w.where()
+    return [w.stream.frame.count / count, Math.hypot((after.lon - before.lon) * 76000, (after.lat - before.lat) * 111000), sign ? Math.abs(sign.at.distanceTo(w.controls.target) - side) : 0, w.followed ? 1 : 0]
+  })
+  const still = await standing()
+  check('nothing jumps when the origin moves', moved[0] > 0.8 && moved[1] < 60 && moved[2] < 60 && moved[3] === 1 && still[0] > 3 && still[2] < 0.6, `${moved.map((x) => x.toFixed(2)).join(' ')}, ${still[0]} cars, height off by at most ${still[2]?.toFixed(2)} m`)
   await p.locator('.three').click()
   await p.waitForFunction(() => document.querySelector('.world').hidden && !document.querySelector('.world canvas'), null, { timeout: 8000 }).catch(() => {})
   check('the map returns', await p.evaluate(() => document.querySelector('.world').hidden && document.querySelectorAll('.map canvas').length > 0 && !document.querySelector('.world canvas')))

@@ -127,7 +127,7 @@ def pack(work, out, formation_csv, codes_csv, pack_name):
     pat_hop = np.array(pat_hop)
     ids = np.unique(pat_hop[pat_hop >= 0])
     pat_hop = np.where(pat_hop >= 0, np.searchsorted(ids, np.maximum(pat_hop, 0)), -1)
-    p_start, p_xy, p_frac, p_len, repaired = [0], [], [], [], 0
+    p_start, p_xy, p_frac, p_len, p_base, repaired = [0], [], [], [], [], 0
     for i in ids:
         h = head[i]
         a, b = int(h["start"]), int(h["start"] + h["n"])
@@ -138,6 +138,7 @@ def pack(work, out, formation_csv, codes_csv, pack_name):
         p_xy.append(pts)
         p_frac.append(np.asarray(fr))
         p_len.append(round(length))
+        p_base.append(min(65535, int(np.ceil(h["tmin"] * min(1, length / max(1, float(h["len"])))))))
         p_start.append(p_start[-1] + len(pts))
     # the track beyond the ends of a path is stored as further paths without times
     tails, ends = load_tails(work, len(head))
@@ -147,6 +148,7 @@ def pack(work, out, formation_csv, codes_csv, pack_name):
         p_xy.append(tails[i])
         p_frac.append(np.zeros(len(tails[i]), np.uint16))
         p_len.append(0)
+        p_base.append(0)
         p_start.append(p_start[-1] + len(tails[i]))
     ends = np.where(ends >= 0, np.searchsorted(wanted, np.maximum(ends, 0)) + len(ids), -1)
     np.save(f"{work}/{pack_name}.paths.npy", np.concatenate([ids, wanted + len(head)]))  # for scenery.py
@@ -205,7 +207,7 @@ def pack(work, out, formation_csv, codes_csv, pack_name):
         "patternMode": (u8([p[1] for p in keep]), ""), "patternStart": (i32(pat_start), "delta shuffle"),
         "patternStop": (i32(pat_stop), "delta shuffle"), "patternPath": (i32(pat_hop), "delta shuffle"),
         "pathBefore": (i32(ends[:, 0]), "shuffle"), "pathAfter": (i32(ends[:, 1]), "shuffle"),
-        "pathStart": (i32(p_start), "delta shuffle"), "pathLength": (i32(p_len), "shuffle"),
+        "pathStart": (i32(p_start), "delta shuffle"), "pathLength": (i32(p_len), "shuffle"), "pathBase": (u16(p_base), "shuffle"),
         "pathLon": (i32(p_xy[:, 0]), "delta shuffle"), "pathLat": (i32(p_xy[:, 1]), "delta shuffle"), "pathTime": (u16(p_frac), "delta shuffle"),
         "timeStart": (i32(time_start), "delta shuffle"), "timeValue": (u16([x for t in times for x in t]), "shuffle"),
         "label": (i32(label.T.ravel()), "shuffle"),

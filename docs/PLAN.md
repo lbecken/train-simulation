@@ -68,9 +68,9 @@ All numbers come from the timetable published on 19 December 2026.
 | How many vehicles at once? (summer weekday peaks) | 752 trains, 4,442 buses, 396 trams, 73 boats |
 | Do services follow real routes? | Trains 99.6%, trams 99.9%, buses 98.0%, boats 100%, weighted by services. Cable cars are straight lines |
 | Are the boards right? | 120 of 123 departures match an independent public board, all on the same platform |
-| How big is the full year? | 5.9 MB for trains, trams, boats and cable cars, 9.7 MB for buses (loaded afterwards), 0.5 MB for the network lines. For 3D: 0.9 MB of heights, 2.7 MB of tracks of which only the parts in view are loaded |
+| How big is the full year? | 5.8 MB for trains, trams, boats and cable cars, 9.7 MB for buses (loaded afterwards), 0.5 MB for the network lines. For 3D: 0.9 MB of heights, 2.7 MB of tracks of which only the parts in view are loaded |
 | Do we know which train type runs? | Yes for 98% of SBB trains, from SBB's published annual formation plan |
-| Do trains share a track? | In the hour from 7 to 8, 413 pairs do for a moment, down from 815 before trains stood at their exact platforms. Most are opposing trains on single track that brush for some seconds |
+| Do trains share a track? | In the hour from 7 to 8, 434 pairs do for a moment, down from 815 before trains stood at their exact platforms. Most are opposing trains on single track that brush for some seconds |
 | Do trains stand on the rails in 3D? | Yes: 95 of 100 cars within 3 cm of the drawn rail |
 | Is the 3D view fast enough? | Script work is about 4 ms per picture, and Zürich, the heaviest place, has about 3.8 million triangles. The frame rate on a real graphics card is not measured yet |
 
@@ -88,7 +88,8 @@ All numbers come from the timetable published on 19 December 2026.
   publishers to keep up. The job rebuilds and redeploys the site. If a check fails, the last
   good version stays online. Refreshed files are deployed, not committed, so the repo stays small.
 - **Movement.** Each vehicle accelerates, cruises and brakes between its stops, within the line
-  speed. The timetable has no passing times for stations without a stop, so positions between
+  speed and the speed its curves allow. With time to spare it keeps to a lower top speed. Where whole
+  minutes are too tight, the stretch is spread evenly, and a train is rather a little late than too fast. The timetable has no passing times for stations without a stop, so positions between
   stops are calculated and the app says so.
 - **Seconds.** SBB's formation plan contains planned times in 6-second steps. Trains use them
   where they exist, so departures are staggered as planned instead of all at :00.

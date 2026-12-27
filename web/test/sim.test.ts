@@ -22,6 +22,20 @@ beforeAll(() => {
 }, 60000)
 
 describe('national picture', () => {
+  test('no train is faster than trains in Switzerland are, and none leaves before it arrives', () => {
+    let fastest = 0, wrong = 0
+    for (let t = 7 * HOUR; t < 8 * HOUR; t += 60) {
+      main.update(tuesday, t)
+      for (const v of main.active.values()) {
+        if (v.mode !== Mode.Train) continue
+        for (let i = 1; i < v.count; i++) if (v.dep[i]! < v.arr[i]! || v.arr[i]! <= v.dep[i - 1]!) wrong++
+        const own = t - (keyDay(v.key) - tuesday) * 24 * HOUR, p = main.locate(v, own), a = p && { x: p.x, y: p.y }, b = main.locate(v, own + 5)
+        if (a && b) fastest = Math.max(fastest, (Math.hypot(b.x - a.x, b.y - a.y) * metresAt(a.y) * 3.6) / 5)
+      }
+    }
+    expect(wrong).toBe(0)
+    expect(fastest).toBeGreaterThan(140); expect(fastest).toBeLessThan(210)
+  }, 30000)
   test('a working morning has the expected number of vehicles', () => {
     main.update(tuesday, 8 * HOUR)
     bus.update(tuesday, 8 * HOUR)
