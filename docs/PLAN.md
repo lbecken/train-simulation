@@ -96,10 +96,13 @@ All numbers come from the timetable published on 19 December 2026.
 - **Exact platforms.** Trains stop centred at their platform, from surveyed platform edges and sector
   signs. A train that ends its journey stays and leaves again as the next service where the track,
   the operator and the times allow it.
-- **Single track.** Opposing trains must meet in a passing loop. Most do, because the timetable is
-  built that way, but the data has whole minutes, so some still brush for a few seconds. **Not built
-  yet:** a build step that assigns the loops. Platforms "41/42" and "43/44" in Zürich HB also put two
-  trains on one track.
+- **Single track.** Opposing trains must meet where there are two tracks. Most do, because the timetable is
+  built that way, but the data has whole minutes and no passing times. **Not built yet:** a build step that settles
+  each meeting. Between 10 and 11 on a working day, about 150 pairs share one track for some 11 seconds while both
+  move, out of 809 trains; seen from the front of a train, that is about once in three hours. In four of ten cases a
+  second track lies right beside, in the others the loop is a few hundred metres away and seconds have to change.
+  Giving each direction a fixed track does not help: it moves the problem to lines with four tracks. Platforms "41/42"
+  and "43/44" in Zürich HB also put two trains on one track. `web/tools/conflicts.ts` counts all of this.
 - **Diversions.** The timetable gives stops and times, not the route. A long non-stop ride planned far too slowly for a
   new high-speed line is sent over the old one. This matters from 11 to 22 January 2027, when the Gotthard
   Base Tunnel is maintained and most long-distance trains cross the mountain.
