@@ -248,16 +248,18 @@ async function guide() {
   check('the guide opens from the start panel', (await p.locator('.topics li').count()) === 13)
   // the buses come later than the trains, and one page needs them
   await p.waitForFunction(() => !/…/.test(document.querySelector('.list').textContent), null, { timeout: 40000 })
-  const seen = []
+  const seen = [], drawn = [2, 3, 4, 5, 6, 7, 11]
   for (let i = 0; i < 13; i++) {
     await p.locator('.topics li button').nth(i).click()
     await p.waitForSelector('.guide .nextpage')
     await p.waitForFunction(() => document.querySelector('.guide').textContent.length > 450, null, { timeout: 15000 }).catch(() => {})
+    // the heights for the picture of the Alps are loaded when the page opens
+    if (drawn.includes(i)) await p.waitForSelector('.guide .plot svg', { timeout: 15000 }).catch(() => {})
     seen.push(await p.evaluate(() => ({ title: document.querySelector('.guide h2').textContent, text: document.querySelector('.guide').textContent, pictures: document.querySelectorAll('.guide .plot svg').length, wide: document.querySelector('.panel .scroll').scrollWidth - document.querySelector('.panel .scroll').clientWidth })))
     await back()
   }
   check('every page has its content', new Set(seen.map((x) => x.title)).size === 13 && seen.every((x) => x.text.length > 450 && !/undefined|NaN|\[object/.test(x.text) && x.wide <= 0), seen.filter((x) => x.text.length <= 450 || /undefined|NaN|\[object/.test(x.text) || x.wide > 0).map((x) => `${x.title}: ${x.text.length} letters, ${x.wide} px`).join(', '))
-  check('the timetable pages have their diagrams', [2, 3, 4, 5, 6, 7, 11].every((i) => seen[i].pictures > 0), seen.map((x) => x.pictures).join(' '))
+  check('the timetable pages have their diagrams', drawn.every((i) => seen[i].pictures > 0), seen.map((x) => x.pictures).join(' '))
   // the reasons lead to their pages
   await p.locator('.topics li button').nth(2).click(); await p.waitForSelector('.reasons li')
   const reasons = await p.locator('.reasons li').count(), marks = await p.locator('.plot svg circle').count()
