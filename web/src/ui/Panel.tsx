@@ -1,7 +1,7 @@
 import { signal } from '@preact/signals'
 import type { ComponentType } from 'preact'
 import { useEffect, useRef } from 'preact/hooks'
-import { closeGuide, closeStation, closeVehicle, openGuide, openStation, openVehicle } from '../app'
+import { closeGuide, closeStation, closeVehicle, openGuide, openStation, openVehicle, ride } from '../app'
 import { clockText } from '../clock'
 import { ask } from '../engine'
 import { LANGUAGES, language, locale, setLanguage, t, type Language } from '../i18n'
@@ -91,7 +91,10 @@ function Vehicle({ v }: { v: VehicleInfo }) {
         {v.toNext > 0 && <div><dt>{t().toGo}</dt><dd>{number(v.toNext / 1000, 1)}</dd></div>}
       </dl> : <p class="notice">{t().offMap}</p>}
       <Formation v={v} />
-      <div class="row"><Button label={t().follow} pressed={s.follow.value} class={s.follow.value ? 'wide on' : 'wide'} onClick={() => { s.follow.value = !s.follow.value }}>{s.follow.value ? t().following : t().follow}</Button></div>
+      <div class="row">
+        <Button label={t().follow} pressed={s.follow.value && !s.cab.value} class={s.follow.value && !s.cab.value ? 'wide on' : 'wide'} onClick={() => { if (s.cab.value) s.cab.value = false; else s.follow.value = !s.follow.value }}>{s.follow.value && !s.cab.value ? t().following : t().follow}</Button>
+        {v.out && <Button icon="cab" label={t().ride} pressed={s.cab.value} class={s.cab.value ? 'wide on' : 'wide'} onClick={() => void ride(!s.cab.value)}>{t().ride}</Button>}
+      </div>
       <ol class="stops scroll" ref={list}>
         {v.stops.map((stop, i) => {
           const done = Math.min(1, Math.max(0, v.progress - i))

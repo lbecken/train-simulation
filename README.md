@@ -12,6 +12,8 @@ Every train, tram, bus, boat and cable car in Switzerland, moving on its real ro
   bogies and fronts.
 - **Trams, buses and boats in 3D** as well: the trams of each city, post buses and trolleybuses, paddle steamers and
   car ferries, funiculars and cable cars. On the map everything stays a simple coloured shape.
+- **Ride at the front** of any vehicle: the line ahead with its bridges and lit tunnels, speed, slope, height above
+  sea level and the next stop. Drag to look around.
 - **Boards:** departures, arrivals and local transport for every stop, with platforms.
 - **Any vehicle:** route, stops, calculated speed and, for SBB trains, the planned formation.
 - **Guide:** why trains arrive before the hour and leave after it, why departures are staggered, where trains always
@@ -47,7 +49,8 @@ cd web && npm ci && npm run dev
 ```
 
 The timetable data is in the repository, so nothing else is needed. A link can open a moment, a
-station and the 3D view: `?at=2027-01-12T10:28&station=8507000&view=3d`. With
+station and the 3D view: `?at=2027-01-12T10:28&station=8507000&view=3d`.
+`?at=2027-01-12T10:31&train=865&view=cab` rides at the front of a train by its number. With
 `&look=7.4335,46.9478,110,60,72` it also sets the camera: longitude, latitude, distance in metres, direction
 and tilt in degrees. `?guide=pulse` opens a page of the guide.
 

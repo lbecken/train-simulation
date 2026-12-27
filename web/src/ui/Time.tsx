@@ -31,7 +31,7 @@ export function TimeBar() {
       <Button icon={still ? 'play' : 'pause'} label={still ? t().play : t().pause} class="square strong" onClick={() => setClock((k) => k.pause(!still))} />
       <div class="segments" role="group" aria-label={t().speed}>
         <button type="button" aria-pressed={clock.live} title={t().liveTime} onClick={() => setClock((k) => k.goLive())}>{t().now}</button>
-        {speeds.map((v) => <button key={v} type="button" aria-pressed={!clock.live && !still && clock.speed === v} onClick={() => setClock((k) => k.setSpeed(v))}>{v}×</button>)}
+        {speeds.map((v) => <button key={v} type="button" disabled={s.cab.value && v > 10} title={s.cab.value && v > 10 ? t().tooFast : undefined} aria-pressed={!clock.live && !still && clock.speed === v} onClick={() => setClock((k) => k.setSpeed(v))}>{v}×</button>)}
       </div>
       <div class="day">
         <svg viewBox="0 0 1000 44" preserveAspectRatio="none" aria-hidden="true">

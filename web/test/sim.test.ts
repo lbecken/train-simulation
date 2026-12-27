@@ -217,3 +217,39 @@ test('a frame for the whole country is fast', () => {
   console.log('positions of', main.active.size + bus.active.size, 'vehicles in', each.toFixed(2), 'ms')
   expect(each).toBeLessThan(40)
 })
+
+describe('the way ahead, for the view from the front', () => {
+  test('its points stay where they are while the train moves over them, also into the next hop', () => {
+    const number = main.numbered(865, tuesday, 10.4 * HOUR), v = (main.update(tuesday, 10.4 * HOUR), main.active.get(number)!)
+    expect(main.info(number, tuesday, 10.4 * HOUR).number).toBe(865)
+    const look = (t: number) => { const a = { ...main.locate(v, t)! }, b = main.locate(v, t + 1)!; return { hop: a.hop, ...main.line(v, a, b, v.length, 60, 900, 10) } }
+    const near = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y) * metresAt(a.y)
+    for (const t of [10.4 * HOUR, v.dep[0]! + 60, v.arr[1]! - 40]) {
+      const one = look(t), two = look(t + 5)
+      expect(one.s1 - one.s0).toBeGreaterThan(1)
+      expect(one.points.length).toBeGreaterThan(80)
+      expect(two.hop).toBe(one.hop)
+      expect(two.s0).toBeGreaterThan(one.s1)
+      const shift = two.first - one.first
+      let worst = 0
+      for (let i = 0; i + shift < one.points.length && i < two.points.length; i++) worst = Math.max(worst, near(two.points[i]!, one.points[i + shift]!))
+      expect(worst).toBeLessThan(0.1)
+      for (let i = 1; i < one.points.length; i++) expect(near(one.points[i]!, one.points[i - 1]!)).toBeLessThan(10.6)
+    }
+  })
+  test('where a train changes direction the camera waits instead of running on', () => {
+    main.update(tuesday, 12 * HOUR)
+    let turns = 0
+    for (const v of main.active.values()) {
+      if (v.mode !== Mode.Train || keyDay(v.key) !== tuesday) continue
+      for (let i = 1; i + 1 < v.count; i++) {
+        const a = main.locate(v, v.arr[i]! - 1), before = a && { ...a }, after = main.locate(v, v.dep[i]! + 20)
+        if (!before || !after || before.hop === after.hop) continue
+        const l = main.line(v, before, after, v.length, 60, 400, 10)
+        expect(l.s1 - l.s0).toBeGreaterThan(-1); expect(l.s1 - l.s0).toBeLessThan(900)
+        if (l.s1 === l.s0) turns++
+      }
+    }
+    expect(turns).toBeGreaterThan(3)
+  }, 20000)
+})

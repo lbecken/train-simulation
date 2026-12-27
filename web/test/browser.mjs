@@ -1,4 +1,4 @@
-// Drives the built app in a real browser. Usage: vite preview --port 4173 & node test/browser.mjs [journey|controls|touch|three|guide|guidelink]
+// Drives the built app in a real browser. Usage: vite preview --port 4173 & node test/browser.mjs [journey|controls|touch|three|cab|guide|guidelink]
 import { createRequire } from 'node:module'
 const { chromium } = createRequire(import.meta.url)('playwright')
 const proxy = process.env.HTTPS_PROXY, url = process.env.APP_URL ?? 'http://127.0.0.1:4173/'
@@ -190,6 +190,57 @@ async function three() {
   check('no errors in 3D', !p.problems.length, [...new Set(p.problems)].slice(0, 4).join(' | '))
 }
 
+async function cab() {
+  // from the map straight to the front of a train, as it runs through the tunnels below Wassen
+  const p = await open('?at=2027-01-12T10:26:15&train=865&quality=low', { width: 920, height: 540 })
+  await p.waitForSelector('.facts')
+  await p.locator('.panel .row .button').nth(1).click()
+  await p.waitForFunction(() => window.world?.riding && window.world.cab.inside > 0, null, { timeout: 60000 }).catch(() => {})
+  // where the eye is, compared with the front axle that is drawn
+  const seat = () => p.evaluate(() => { const w = window.world, f = w?.stream.frame, i = f?.keys.indexOf(w.riding?.key) ?? -1; if (i < 0) return null; const s = w.stream.share(), at = (k) => f.data[i * 20 + k] + (f.data[i * 20 + k + 6] - f.data[i * 20 + k]) * s; return [Math.hypot(w.cab.eye.x - at(0), w.cab.eye.y - at(1)), w.cab.eye.z - at(2), w.cab.group.children[0].geometry.drawRange.count] })
+  const a = await seat()
+  check('the ride starts from the map, at the front of the train', a && a[0] < 12 && a[1] > 2 && a[1] < 3.6, a?.map((x) => x.toFixed(1)).join(' '))
+  check('the tunnel has walls', a?.[2] > 500, `${a?.[2]} corners`)
+  const run = await p.evaluate(async () => {
+    const c = window.world.cab, own = c.set, out = []
+    c.set = function (r, share, ...more) { const ok = own.call(this, r, share, ...more), f = window.world.stream.frame; if (ok) out.push([f.from + (f.to - f.from) * share, this.eye.x, this.eye.y, r.s0 + (r.s1 - r.s0) * share, window.world.frame.lon]); return ok }
+    await new Promise((d) => setTimeout(d, 7000)); c.set = own
+    const steps = out.slice(1).map((x, i) => ({ t: x[0] - out[i][0], d: Math.hypot(x[1] - out[i][1], x[2] - out[i][2]), s: x[3] - out[i][3], same: x[4] === out[i][4] })).filter((x) => x.same && x.t > 0), t = steps.reduce((n, x) => n + x.t, 0)
+    return { steps: steps.length, speed: steps.reduce((n, x) => n + x.d, 0) / t * 3.6, back: steps.filter((x) => x.s < -0.02).length, off: Math.max(...steps.map((x) => Math.abs(x.d - x.s))) }
+  })
+  const shown = Number((await text(p, '.cab .fast dd')))
+  check('it moves evenly and as fast as the display says', run.steps > 10 && !run.back && run.off < 0.8 && Math.abs(run.speed - shown) < 6, `${run.speed.toFixed(0)} and ${shown} km/h, ${run.steps} pictures, at most ${run.off.toFixed(2)} m off`)
+  // the head turns, and the ride goes on
+  await p.mouse.move(440, 250); await p.mouse.down(); await p.mouse.move(310, 250, { steps: 4 }); await p.mouse.up()
+  await p.waitForSelector('.cab .wide', { timeout: 6000 }).catch(() => {})
+  const yaw = await p.evaluate(() => window.world.cab.yaw)
+  await p.locator('.cab .wide').click(); await p.waitForTimeout(700)
+  check('dragging looks around, and a button looks ahead again', yaw > 0.15 && (await p.evaluate(() => window.world.cab.yaw === 0 && !!window.world.riding)), yaw.toFixed(2))
+  check('the fastest clock is off during the ride', await p.locator('.segments button', { hasText: '60×' }).isDisabled())
+  await p.keyboard.press('Escape'); await p.waitForTimeout(3500)
+  const out = await p.evaluate(() => { const w = window.world; return [!!w.riding, w.controls.enabled, w.where().distance, w.followed ? w.followed.at.distanceTo(w.controls.target) : -1, w.camera.fov] })
+  check('Escape leads outside, and the camera follows the train', !out[0] && out[1] && out[2] > 60 && out[2] < 220 && out[3] >= 0 && out[3] < 30 && out[4] === 42 && (await p.locator('.cab').count()) === 0, out.map((x) => (typeof x === 'number' ? x.toFixed(0) : x)).join(' '))
+  // every other kind of transport: tram, bus, boat, funicular or cable car
+  await p.waitForFunction(() => document.querySelectorAll('.list b').length && !/…/.test(document.querySelector('.list').textContent), null, { timeout: 40000 })
+  const seats = {}
+  for (const [name, group, lon, lat] of [['tram', 5, 8.54, 47.375], ['bus', 6, 8.54, 47.375], ['boat', 7, 8.6, 47.27], ['cable', 8, 7.95, 46.6]]) {
+    const found = await p.evaluate(async ([group, lon, lat]) => {
+      const X = (v) => (v + 180) / 360, Y = (v) => 0.5 - Math.log(Math.tan(Math.PI / 4 + (v * Math.PI) / 360)) / (2 * Math.PI), now = window.world.stream.frame.to
+      const f = await window.app.ask('frame', { from: now, to: now + 1, view: { west: X(lon - 0.15), east: X(lon + 0.15), north: Y(lat + 0.12), south: Y(lat - 0.12) }, detail: false, groups: Array(9).fill(true), selected: -1 })
+      for (const k of new Set([...f.keys].filter((_, i) => f.data[i * 10 + 8] === group))) { const v = await window.app.ask('vehicle', k, now); if (v.out && !v.standing) { await window.app.openVehicle(k); await window.app.ride(true); return true } }
+    }, [group, lon, lat])
+    await p.waitForFunction((g) => window.world?.riding && window.world.cab.key === window.world.riding.key && window.world.stream.frame.data[window.world.stream.frame.keys.indexOf(window.world.riding.key) * 20 + 17] === g, group, { timeout: 15000 }).catch(() => {})
+    await p.waitForTimeout(2500)
+    seats[name] = found && (await p.evaluate((g) => { const f = window.world.stream.frame; return f.data[f.keys.indexOf(window.world.riding?.key) * 20 + 17] === g }, group)) ? await seat() : null
+  }
+  check('trams, buses, boats and cable cars have a front seat too', Object.values(seats).every((x) => x && x[0] < 26 && x[1] > 1 && x[1] < 6), Object.entries(seats).map(([k, x]) => `${k} ${x?.slice(0, 2).map((y) => y.toFixed(1)).join('/')}`).join(', '))
+  // when the service has ended the ride ends too
+  await p.locator('.day input').evaluate((e) => { e.value = '200'; e.dispatchEvent(new Event('input', { bubbles: true })) })
+  await p.waitForFunction(() => window.world && !window.world.riding, null, { timeout: 10000 }).catch(() => {})
+  check('the ride ends with the service', await p.evaluate(() => !window.world.riding && !document.querySelector('.cab')))
+  check('no errors in the cab', !p.problems.length, [...new Set(p.problems)].slice(0, 4).join(' | '))
+}
+
 async function guide() {
   const p = await open('?at=2027-01-26T08:06'), title = () => text(p, '.guide h2'), clock = () => text(p, '.time'), back = () => p.locator('.guide .head button').first().click()
   p.setDefaultTimeout(8000)
@@ -247,7 +298,7 @@ async function guidelink() {
   check('the guide fits a phone', (await q.evaluate(() => document.documentElement.scrollWidth)) <= 390)
 }
 
-const all = { journey, controls, touch, three, guide, guidelink }, wanted = process.argv.slice(2)
+const all = { journey, controls, touch, three, cab, guide, guidelink }, wanted = process.argv.slice(2)
 await Promise.all(Object.keys(all).filter((k) => !wanted.length || wanted.includes(k)).map((k) => all[k]().catch((e) => check('run', false, e.message.slice(0, 300)))))
 await browser.close()
 process.exit(failed ? 1 : 0)

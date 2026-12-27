@@ -20,6 +20,9 @@ export const tab = signal<Tab>('departures')
 export const board = signal<BoardRow[] | null>(null)
 export const vehicle = signal<VehicleInfo | null>(null)
 export const follow = signal(false)
+/** The camera sits at the front of the selected vehicle, and what it sees there. */
+export const cab = signal(false)
+export const cabView = signal<{ height: number; slope: number; turned: boolean } | null>(null)
 /** Stops of the selected vehicle, and the one it stands at or comes to next. */
 export const calls = signal<Call[]>([])
 export const nextCall = computed(() => { const v = vehicle.value; return (v && calls.value.find((c) => c.index === v.next)) ?? null })

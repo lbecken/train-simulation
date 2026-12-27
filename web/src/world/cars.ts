@@ -209,8 +209,11 @@ export class Cars {
   private m = new THREE.Matrix4()
   private p = new THREE.Vector3(); private x = new THREE.Vector3(); private y = new THREE.Vector3(); private z = new THREE.Vector3()
 
-  /** Sets every car to its place at a moment between the two of the frame. */
-  fill(f: SceneFrame, share: number, eye: THREE.Vector3, ghostColour: (group: number) => string) {
+  /**
+   * Sets every car to its place at a moment between the two of the frame. Seen from the cab of a vehicle, that vehicle is left
+   * out, and others in tunnels look as they do outside.
+   */
+  fill(f: SceneFrame, share: number, eye: THREE.Vector3, ghostColour: (group: number) => string, cab = 0) {
     const d = f.data, need = new Map<number, number>()
     const cabs = (o: number) => { const { nose, tail } = DESIGNS[d[o + 18]!]!.plan, back = d[o + 19] === 1; return (back ? tail : nose) ? ((back ? nose : tail) ? 3 : 1) : (back ? nose : tail) ? 2 : 0 }
     for (let i = 0; i < f.count; i++) { const id = modelOf(d[i * STRIDE3 + 13]!, cabs(i * STRIDE3)); need.set(id, (need.get(id) ?? 0) + 1) }
@@ -219,10 +222,10 @@ export class Cars {
     let under = 0
     const { m, p, x, y, z } = this, up = new THREE.Vector3(0, 0, 1), colour = new THREE.Color()
     for (let i = 0; i < f.count; i++) {
-      const o = i * STRIDE3, at = (k: number) => d[o + k]! + (d[o + k + 6]! - d[o + k]!) * share, shape = d[o + 13]!, ends = cabs(o), length = d[o + 12]!, design = d[o + 18]!, back = d[o + 19] === 1, coat = d[o + 14]!, plan = DESIGNS[design]!.plan
+      const o = i * STRIDE3, at = (k: number) => d[o + k]! + (d[o + k + 6]! - d[o + k]!) * share, hidden = d[o + 16]! > 0 && !cab, shape = d[o + 13]!, ends = cabs(o), length = d[o + 12]!, design = d[o + 18]!, back = d[o + 19] === 1, coat = d[o + 14]!, plan = DESIGNS[design]!.plan
       p.set((at(0) + at(3)) / 2, (at(1) + at(4)) / 2, (at(2) + at(5)) / 2)
       const away = p.distanceTo(eye)
-      if (away > SIGHT) continue
+      if (away > SIGHT || f.keys[i] === cab) continue
       x.set(at(0) - at(3), at(1) - at(4), at(2) - at(5))
       if (x.lengthSq() < 1e-6) x.set(1, 0, 0)
       x.normalize()
@@ -232,7 +235,7 @@ export class Cars {
         // the middle of the car lies where its measurements say, not half way between its bogies
         const [a, b] = pivots({ design, turned: back })
         p.addScaledVector(x, -(a + b) / 2)
-        if (!d[o + 16] && away < (shape === Shape.Boat ? 2.5 : 1) * REAL * this.reach) {
+        if (!hidden && away < (shape === Shape.Boat ? 2.5 : 1) * REAL * this.reach) {
           const ahead = d[o + 15]! & 1 ? Lit.White : Lit.Off, behind = d[o + 15]! & 2 ? Lit.Red : Lit.Off
           this.axis.copy(x); if (back) this.axis.negate()
           y.crossVectors(up, this.axis).normalize(); z.crossVectors(this.axis, y); if (incline) z.copy(up); m.makeBasis(this.axis, y, z); m.setPosition(p)
@@ -246,7 +249,7 @@ export class Cars {
       y.crossVectors(up, x).normalize(); z.crossVectors(x, y)
       const s = length / nominal(shape), wide = plan.gauge && shape < Shape.Tram && shape !== Shape.Double ? 0.93 : 1
       m.makeBasis(x, y, z); m.scale(this.tmp.set(s, wide, wide)); m.setPosition(p)
-      if (d[o + 16]) {
+      if (hidden) {
         if (under < this.hidden.instanceMatrix.count) { m.scale(this.tmp.set(nominal(shape), 1, 1)); this.hidden.setMatrixAt(under, m); this.hidden.setColorAt(under++, colour.set(ghostColour(d[o + 17]!))) }
         continue
       }

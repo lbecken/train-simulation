@@ -21,14 +21,18 @@ const mix3 = (t: number, stops: [number, string][]) => {
 
 /** 0 by day, 1 at night; shared by all surfaces. */
 export const NIGHT = { value: 0 }
-/** Lamps at stations and along yards: the surface shows faintly at night, as if lit from above. */
-function lamplit<T extends THREE.MeshStandardMaterial>(m: T, share: number, more?: (s: Shader) => void): T {
+/** Headlight of the vehicle in whose cab the camera sits: its direction as seen by the camera, and how bright it is. */
+export const BEAM = { value: new THREE.Vector4(0, 0, -1, 0) }
+const LIT = 'uBeam.w * smoothstep(.93, .995, dot(normalize(-vViewPosition), uBeam.xyz)) * exp(-length(vViewPosition) / 75.)'
+/** Lamps at stations and along yards: the surface shows faintly at night, as if lit from above. `cave` keeps out the sun. */
+function lamplit<T extends THREE.MeshStandardMaterial>(m: T, share: number, more?: (s: Shader) => void, cave = false): T {
   m.onBeforeCompile = (s) => {
     more?.(s)
-    s.uniforms.uNight = NIGHT
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uNight;').replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * vec3(1., .82, .6) * uNight * ${share.toFixed(3)};`)
+    s.uniforms.uNight = NIGHT; s.uniforms.uBeam = BEAM
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uNight; uniform vec4 uBeam;').replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * vec3(1., .82, .6) * uNight * ${share.toFixed(3)} + diffuseColor.rgb * vec3(1., .95, .86) * ${LIT} * 1.1;`)
+    if (cave) s.fragmentShader = s.fragmentShader.replace('#include <opaque_fragment>', 'outgoingLight = diffuseColor.rgb * vec3(.07, .066, .06) + totalEmissiveRadiance;\n#include <opaque_fragment>')
   }
-  m.customProgramCacheKey = () => `lamplit ${share} ${more ?? ''}`
+  m.customProgramCacheKey = () => `lamplit ${share} ${cave} ${more ?? ''}`
   return m
 }
 
@@ -59,6 +63,8 @@ export class Daylight {
           c += glow * (pow(toward, 5.) * .45 * exp(-h * 3.5) + pow(toward, 60.) * .35);
           c += vec3(1., .96, .88) * smoothstep(.99985, .99995, toward) * 12. * step(0., d.z) * (1. - night);
           vec3 cell = floor(d * 210.); float star = grain(cell); c += vec3(.8, .87, 1.) * step(.9985, star) * smoothstep(.45, .1, length(fract(d * 210.) - .5)) * night * smoothstep(.02, .3, d.z);
+          // where the ground has not arrived yet
+          c = mix(c, horizon * vec3(.40, .45, .34), smoothstep(0., .1, -d.z));
           gl_FragColor = vec4(c, 1.);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
@@ -90,18 +96,27 @@ export class Daylight {
     // below the horizon the "sun" is a weak moon from the south
     const up = height > -2
     this.sun.color.copy(up ? mix3(height, [[-2, '#ff7a3a'], [3, '#ffb27a'], [12, '#ffe6c8'], [35, '#fff6ea']]) : new THREE.Color('#9fb4dc'))
-    this.sun.intensity = up ? THREE.MathUtils.smoothstep(height, -2, 14) * 3.5 + 0.05 : 0.75
+    this.full.sun = up ? THREE.MathUtils.smoothstep(height, -2, 14) * 3.5 + 0.05 : 0.75
     if (!up) this.toSun.set(-0.35, -0.6, 0.72)
-    this.fill.intensity = THREE.MathUtils.lerp(0.6, 1.0, THREE.MathUtils.smoothstep(height, -9, 12))
+    this.full.fill = THREE.MathUtils.lerp(0.6, 1.0, THREE.MathUtils.smoothstep(height, -9, 12))
     this.fill.color.copy(u.zenith.value).lerp(new THREE.Color('#fff6ea'), 0.86 - 0.5 * this.night.value)
     const stage = new THREE.Scene(), dome = this.dome
     this.scene.remove(dome); stage.add(dome)
     const fresh = this.mirror.fromScene(stage, 0, 1, 1000)
     this.reflected?.dispose(); this.reflected = fresh
     this.scene.environment = fresh.texture
-    this.scene.environmentIntensity = THREE.MathUtils.lerp(0.25, 0.55, 1 - this.night.value)
+    this.full.mirror = THREE.MathUtils.lerp(0.25, 0.55, 1 - this.night.value)
+    this.dim(this.shade)
     this.scene.add(dome)
   }
+
+  /** In a tunnel, or on the way out, what the sky lights is dim. */
+  dim(share: number) {
+    this.shade = share
+    this.sun.intensity = this.full.sun * (1 - share); this.fill.intensity = this.full.fill * (1 - 0.85 * share); this.scene.environmentIntensity = this.full.mirror * (1 - 0.8 * share)
+  }
+  private shade = 0
+  private full = { sun: 3, fill: 1, mirror: 0.55 }
 
   /** Shadows cover the surroundings of the point looked at. */
   aim(target: THREE.Vector3, distance: number) {
@@ -117,16 +132,43 @@ export class Daylight {
 
 const HASH = 'float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }\nfloat noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y); }'
 
+/**
+ * Where the ground and buildings are left out so that the line ahead stays free, up to eight pieces of it: start and
+ * direction; height, slope, bend and length; width to the left and right, lowest and highest point above the rail.
+ */
+export const CUT = Array.from({ length: 24 }, () => new THREE.Vector4()), CUTS = { value: 0 }
+const cutting = (s: Shader) => {
+  s.uniforms.uCut = { value: CUT }; s.uniforms.uCuts = CUTS
+  s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n#ifdef CUTTING\nvarying highp vec3 vSpot;\n#endif').replace('#include <project_vertex>', '#include <project_vertex>\n#ifdef CUTTING\nvSpot = (modelMatrix * vec4(transformed, 1.)).xyz;\n#endif')
+  s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\n#ifdef CUTTING\nvarying highp vec3 vSpot; uniform highp vec4 uCut[24]; uniform int uCuts;\n#endif').replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+    #ifdef CUTTING
+    for (int i = 0; i < uCuts; i++) {
+      highp vec4 a = uCut[3 * i], b = uCut[3 * i + 1], c = uCut[3 * i + 2]; highp vec2 from = vSpot.xy - a.xy; highp float u = dot(from, a.zw);
+      if (u < 0. || u > b.w) continue;
+      highp float side = dot(from, vec2(a.w, -a.z)) - b.z * u * (b.w - u), high = vSpot.z - b.x - b.y * u;
+      if (side > -c.x && side < c.y && high > c.z && high < c.w) discard;
+    }
+    #endif`)
+}
+/** Switches the cutting on or off for a material: only the cab needs it. */
+export function cuts(m: THREE.Material, on: boolean) {
+  if (!!m.defines?.CUTTING === on) return
+  m.defines ??= {}
+  if (on) m.defines.CUTTING = 1; else delete m.defines.CUTTING
+  m.needsUpdate = true
+}
+
 /** The aerial photo already contains light and shade, so by day it is lit only partly by our own sun. */
 export function photo(m: THREE.Material, light: Daylight) {
   const before = m.onBeforeCompile
   m.onBeforeCompile = (s, r) => {
     before.call(m, s, r)
-    s.uniforms.uNight = light.night
+    cutting(s)
+    s.uniforms.uNight = light.night; s.uniforms.uBeam = BEAM
     s.vertexShader = s.vertexShader.replace('#include <project_vertex>', LOWER)
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uNight;').replace('#include <opaque_fragment>', `
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uNight; uniform vec4 uBeam;').replace('#include <opaque_fragment>', `
       { vec3 seen = pow(diffuseColor.rgb, vec3(.88)) * 1.18; float hue = max(max(seen.r, seen.g), seen.b), grey = 1. - smoothstep(.05, .22, (hue - min(min(seen.r, seen.g), seen.b)) / max(hue, .02));
-        outgoingLight = mix(outgoingLight * mix(1.35, 1., uNight), seen, .5 * (1. - uNight)) + seen * vec3(1., .68, .38) * grey * uNight * .13; }
+        outgoingLight = mix(outgoingLight * mix(1.35, 1., uNight), seen, .5 * (1. - uNight)) + seen * vec3(1., .68, .38) * grey * uNight * .13 + seen * vec3(1., .95, .86) * ${LIT} * .8; }
       #include <opaque_fragment>`)
   }
 }
@@ -150,6 +192,7 @@ export function describe(g: THREE.BufferGeometry, records: Records | null) {
 export function houses(light: Daylight) {
   const m = new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0, envMapIntensity: 0.6 })
   m.onBeforeCompile = (s) => {
+    cutting(s)
     s.uniforms.uNight = light.night; s.uniforms.uAwake = light.awake
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 house; varying vec3 vPlace, vFace; flat varying vec4 vHouse;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvPlace = position; vFace = normal; vHouse = house;')
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
@@ -202,8 +245,8 @@ export function houses(light: Daylight) {
   return m
 }
 
-/** Ballast with sleepers: u runs across the track, v along it, both in metres. */
-export function ballast() {
+/** Ballast with sleepers: u runs across the track, v along it, both in metres. In tunnels it lies in the dark. */
+export function ballast(cave = false) {
   const m = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, envMapIntensity: 0.4 })
   m.defines = { USE_UV: '' }
   return lamplit(m, 0.1, (s) => {
@@ -214,9 +257,9 @@ export function ballast() {
       vec3 stones = mix(vec3(.37, .345, .32), vec3(.30, .275, .25), noise(vUv * vec2(1.3, .35))) * mix(1., .72 + .56 * hash(floor(vUv * 17.)), fine);
       stones = mix(stones, vec3(.27, .20, .155), (1. - smoothstep(.1, .5, abs(abs(vUv.x) - .75))) * .45);
       diffuseColor.rgb = mix(stones, vec3(.46, .45, .43), sleeper * .8);`)
-  })
+  }, cave)
 }
-export const plain = (colour: string, roughness = 0.9, metalness = 0, lamps = 0.06) => lamplit(new THREE.MeshStandardMaterial({ color: colour, roughness, metalness, envMapIntensity: 0.6 }), lamps)
+export const plain = (colour: string, roughness = 0.9, metalness = 0, lamps = 0.06, cave = false) => lamplit(new THREE.MeshStandardMaterial({ color: colour, roughness, metalness, envMapIntensity: 0.6 }), lamps, undefined, cave)
 export function platformSurface() {
   const m = new THREE.MeshStandardMaterial({ color: '#8d8c89', roughness: 0.9, envMapIntensity: 0.6 })
   m.defines = { USE_UV: '' }

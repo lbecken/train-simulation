@@ -40,7 +40,7 @@ export interface StopInfo { name: string; station: number; arr: number; dep: num
 export interface VehicleInfo {
   key: number; line: string; cat: string; group: number; mode: number; number: number; operator: string; to: string; from: string
   stops: StopInfo[]; next: number; standing: boolean; speed: number; toNext: number; progress: number; formation: Formation | null; length: number; day: number
-  x: number; y: number; visible: boolean
+  x: number; y: number; visible: boolean; /** It is on the map now: under way, or waiting between two services. */ out: boolean
 }
 export interface Hit { pack: number; station: number; uic: number; name: string; x: number; y: number; visits: number }
 /** A stop of one service, at the place on the line where the vehicle stands. `index` counts its stops, `slope` is the direction of the line there. */
@@ -325,7 +325,29 @@ export class Fleet {
    * `made` gives the real cars: their lengths, and where they rest on the track ahead of and behind their middle.
    */
   body(v: Vehicle, at: Spot, made?: { length: number; pivots: [number, number] }[]): Car[] {
-    const length = made ? made.reduce((s, c) => s + c.length, 0) : v.length, scale = metresAt(at.y), { px, py } = this, half = length / 2
+    const length = made ? made.reduce((s, c) => s + c.length, 0) : v.length, { front, point } = this.course(v, at, length, length + 5, length + 5)
+    if (made) {
+      let mid = front
+      return made.map((c, i) => {
+        mid -= (c.length + (i ? made[i - 1]!.length : 0)) / 2
+        const a = point(mid + c.pivots[0]), b = point(mid + c.pivots[1])
+        return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, angle: Math.atan2(a.y - b.y, a.x - b.x), front: a, rear: b }
+      })
+    }
+    const f = this.meta.formations[this.tripFormation[v.trip]!], n = Math.max(1, f ? f.cars.replace(/'/g, '').length : Math.round(v.length / CAR[v.group]!)), step = v.length / n, cars: Car[] = []
+    for (let i = 0; i < n; i++) {
+      const mid = front - (i + 0.5) * step, a = point(mid + step * 0.36), b = point(mid - step * 0.36)
+      cars.push({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, angle: Math.atan2(a.y - b.y, a.x - b.x), front: a, rear: b })
+    }
+    return cars
+  }
+
+  /**
+   * The line that a vehicle stands on: where its front is, in metres from the middle, how far the line goes on ahead and
+   * behind, and the point at any distance.
+   */
+  private course(v: Vehicle, at: Spot, length: number, onward: number, backward: number) {
+    const scale = metresAt(at.y), { px, py } = this, half = length / 2
     // the line ahead of and behind the vehicle, in pieces between two points
     const walk = (dir: 1 | -1, need: number) => {
       const pieces: Piece[] = []
@@ -348,7 +370,7 @@ export class Fleet {
         k = before = dir > 0 ? this.pathStart[path]! : this.pathStart[path + 1]! - 1
       }
     }
-    const ahead = walk(1, length + 5), behind = walk(-1, length + 5), free = ahead.length ? ahead[ahead.length - 1]!.d1 : 0, back = behind.length ? behind[behind.length - 1]!.d1 : 0
+    const ahead = walk(1, onward), behind = walk(-1, backward), free = ahead.length ? ahead[ahead.length - 1]!.d1 : 0, back = behind.length ? behind[behind.length - 1]!.d1 : 0
     let front = half
     if (free < half) front = free
     if (back < length - front) front = Math.min(length - back, Math.max(free, half))
@@ -360,20 +382,33 @@ export class Fleet {
       const p = line[i]!, f = (d - p.d0) / (p.d1 - p.d0)
       return { x: p.x0 + (p.x1 - p.x0) * f, y: p.y0 + (p.y1 - p.y0) * f, path: p.path, vertex: Math.min(Math.max(p.k0, p.k1), Math.max(Math.min(p.k0, p.k1), p.k0 + (p.k1 - p.k0) * f)) }
     }
-    if (made) {
-      let mid = front
-      return made.map((c, i) => {
-        mid -= (c.length + (i ? made[i - 1]!.length : 0)) / 2
-        const a = point(mid + c.pivots[0]), b = point(mid + c.pivots[1])
-        return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, angle: Math.atan2(a.y - b.y, a.x - b.x), front: a, rear: b }
-      })
+    return { front, free, back, point }
+  }
+
+  /**
+   * Points every `step` metres along the line, from `behind` metres behind the front of a vehicle to `ahead` metres before it.
+   * Distances count from the start of the hop on which the vehicle is, so the points keep their places while it moves over
+   * them. `s0` and `s1` tell where its front is at two moments, and `stop` how far each point is from the middle of a stop.
+   */
+  line(v: Vehicle, a: Spot, b: Spot, length: number, behind: number, ahead: number, step: number) {
+    const { px, py } = this, unit = metresAt(py[this.pathStart[this.patternPath[v.first + a.hop]!]!]!), done = this.passed(v, a) * unit
+    // a metre is a little longer on the map the further north, so everything is told in metres at the start of the hop
+    const scale = metresAt(a.y) / unit, way = this.course(v, a, length, ahead + length, behind + length), front = way.front / scale, free = way.free / scale, back = way.back / scale
+    let s1 = this.passed(v, b) * unit + (b.hop === a.hop ? front : this.course(v, b, length, length, length).front / scale), joined = true
+    const stops = [0]
+    for (let hop = a.hop, s = 0; hop < v.count - 1 && s < done + ahead + length; hop++) {
+      const path = this.patternPath[v.first + hop]!, x = this.pathStart[path]!, z = this.pathStart[path + 1]! - 1
+      let l = 0
+      for (let k = x; k < z; k++) l += Math.hypot(px[k + 1]! - px[k]!, py[k + 1]! - py[k]!)
+      stops.push((s += l * unit))
+      if (hop < b.hop) { s1 += l * unit; joined &&= this.joins(v, hop) }
+      if (!this.joins(v, hop)) break
     }
-    const f = this.meta.formations[this.tripFormation[v.trip]!], n = Math.max(1, f ? f.cars.replace(/'/g, '').length : Math.round(v.length / CAR[v.group]!)), step = v.length / n, cars: Car[] = []
-    for (let i = 0; i < n; i++) {
-      const mid = front - (i + 0.5) * step, a = point(mid + step * 0.36), b = point(mid - step * 0.36)
-      cars.push({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, angle: Math.atan2(a.y - b.y, a.x - b.x), front: a, rear: b })
-    }
-    return cars
+    // where the line breaks off, as after a change of direction, the vehicle stays until the next stretch
+    if (!joined) s1 = done + front
+    const first = Math.ceil((done + Math.max(-back, front - behind)) / step), last = Math.floor((done + Math.min(free, front + ahead)) / step)
+    const on = (s: number) => way.point((s - done) * scale)
+    return { s0: done + front, s1, first, on, points: Array.from({ length: Math.max(0, last - first + 1) }, (_, i) => { const s = (first + i) * step; return { ...on(s), stop: stops.reduce((m, x) => Math.min(m, Math.abs(x - s)), Infinity) } }) }
   }
 
   private relief?: { first: Int32Array; share: Uint16Array; height: Int32Array; kind: Uint8Array; along: Float32Array }
@@ -381,10 +416,19 @@ export class Fleet {
   raise(get: (name: string) => ArrayLike<number>) {
     this.relief = { first: get('first') as Int32Array, share: get('share') as Uint16Array, height: get('height') as Int32Array, kind: get('kind') as Uint8Array, along: new Float32Array(this.px.length).fill(-1) }
   }
+  /** Whether the track under an axle runs in a tunnel. */
+  under(a: Axle) { const p = this.survey(a); return !!p && this.relief!.kind[p[0]] === 2 }
   /** Height of the track under an axle in metres above sea level, NaN where it is not known. */
   height(a: Axle): number {
+    const p = this.survey(a), r = this.relief!
+    if (!p) return NaN
+    const [lo, s] = p, z0 = r.height[lo]!, z1 = r.height[lo + 1]!, s0 = r.share[lo]!, s1 = r.share[lo + 1]!
+    return z0 < 0 || z1 < 0 ? NaN : (z0 + (z1 - z0) * (s1 > s0 ? Math.min(1, Math.max(0, (s - s0) / (s1 - s0))) : 0)) / 100
+  }
+  /** The surveyed point before an axle, and how far along its hop the axle is. */
+  private survey(a: Axle): [number, number] | null {
     const r = this.relief
-    if (!r || a.path < 0) return NaN
+    if (!r || a.path < 0) return null
     const from = this.pathStart[a.path]!, to = this.pathStart[a.path + 1]! - 1
     if (r.along[from]! < 0) {
       let d = 0
@@ -394,18 +438,29 @@ export class Fleet {
     }
     const k = Math.min(to - 1, Math.floor(a.vertex)), s = r.along[k]! + (r.along[k + 1]! - r.along[k]!) * (a.vertex - k)
     let lo = r.first[a.path]!, hi = r.first[a.path + 1]! - 1
-    if (hi <= lo) return NaN
+    if (hi <= lo) return null
     while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (r.share[mid]! <= s) lo = mid; else hi = mid }
-    const z0 = r.height[lo]!, z1 = r.height[lo + 1]!, s0 = r.share[lo]!, s1 = r.share[lo + 1]!
-    return z0 < 0 || z1 < 0 ? NaN : (z0 + (z1 - z0) * (s1 > s0 ? Math.min(1, Math.max(0, (s - s0) / (s1 - s0))) : 0)) / 100
+    return [lo, s]
   }
 
-  /** Metres travelled since the first stop on the mapped hop, used for speed and distance. */
-  private travelled(v: Vehicle, at: Spot) {
-    const s = this.pathStart[this.patternPath[v.first + at.hop]!]!, m = metresAt(at.y)
+  /** Metres travelled since the start of the hop, used for speed and distance. */
+  private travelled(v: Vehicle, at: Spot) { return this.passed(v, at) * metresAt(at.y) }
+  /** The same in units of the map. */
+  private passed(v: Vehicle, at: Spot) {
     let d = 0
-    for (let k = s; k < at.vertex; k++) d += Math.hypot(this.px[k + 1]! - this.px[k]!, this.py[k + 1]! - this.py[k]!) * m
-    return d + Math.hypot(at.x - this.px[at.vertex]!, at.y - this.py[at.vertex]!) * m
+    for (let k = this.pathStart[this.patternPath[v.first + at.hop]!]!; k < at.vertex; k++) d += Math.hypot(this.px[k + 1]! - this.px[k]!, this.py[k + 1]! - this.py[k]!)
+    return d + Math.hypot(at.x - this.px[at.vertex]!, at.y - this.py[at.vertex]!)
+  }
+
+  /** The service with a train number that is under way at a moment, or the next one that day, or 0. */
+  numbered(number: number, day: number, sec: number) {
+    let best = 0, least = Infinity
+    for (const trip of this.day(day).trip) {
+      if (this.tripNumber[trip] !== number) continue
+      const m = this.minutes(trip), from = m[1]! * 60, until = m[m.length - 2]! * 60, wait = sec > until ? Infinity : Math.max(0, from - sec)
+      if (wait < least) { least = wait; best = makeKey(this.pack, trip, day) }
+    }
+    return best
   }
 
   info(key: number, day: number, sec: number): VehicleInfo {
@@ -429,7 +484,7 @@ export class Fleet {
     const progress = standing ? here : here + (t - v.dep[here]!) / (v.arr[here + 1]! - v.dep[here]!)
     return {
       key, line: this.text(l, 0), cat: this.text(l, 1), group: v.group, mode: v.mode, number: this.tripNumber[trip]!, operator: this.text(l, 3), to: stops[v.count - 1]!.name, from: stops[0]!.name,
-      stops, next, standing, speed, toNext, progress, formation: this.meta.formations[this.tripFormation[trip]!] ?? null, length: v.length, day: own, x: at?.x ?? 0, y: at?.y ?? 0, visible: !!at,
+      stops, next, standing, speed, toNext, progress, formation: this.meta.formations[this.tripFormation[trip]!] ?? null, length: v.length, day: own, x: at?.x ?? 0, y: at?.y ?? 0, visible: !!at, out: !!at && this.active.has(key),
     }
   }
 

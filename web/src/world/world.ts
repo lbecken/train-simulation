@@ -12,9 +12,10 @@ import { colourOf } from '../palette'
 import { xToLon, yToLat, type Hit } from '../sim'
 import * as s from '../store'
 import { Stream } from '../stream'
+import { Cab } from './cab'
 import { Cars } from './cars'
 import { between, KX, KY, local, toLocal, toPlace, type Local, type Place } from './geo'
-import { ballast, Daylight, describe, houses, photo, plain, platformSurface } from './look'
+import { ballast, BEAM, cuts, Daylight, describe, houses, photo, plain, platformSurface } from './look'
 import type { Mesh, TrackTile } from './rails'
 import { STRIDE3, type SceneFrame } from './scene'
 
@@ -55,8 +56,12 @@ export class World {
   private dots: THREE.Points
   private ropes: THREE.LineSegments
   private stream: Stream<SceneFrame>
-  private tracks = new Map<string, { group: THREE.Group; at: Local; near: THREE.Mesh[] } | 'loading'>()
-  private paints = { bed: ballast(), rail: plain('#8b8078', 0.35, 0.75), concrete: plain('#9d9a93'), platform: platformSurface(), mast: plain('#6f7672', 0.6, 0.4), wire: new THREE.LineBasicMaterial({ color: 0x23282c, transparent: true, opacity: 0.32 }) }
+  private tracks = new Map<string, { group: THREE.Group; at: Local; near: THREE.Mesh[]; deep: THREE.Mesh[] } | 'loading'>()
+  private paints = { bed: ballast(), rail: plain('#8b8078', 0.35, 0.75), concrete: plain('#9d9a93'), platform: platformSurface(), mast: plain('#6f7672', 0.6, 0.4), wire: new THREE.LineBasicMaterial({ color: 0x23282c, transparent: true, opacity: 0.32 }), deepBed: ballast(true), deepRail: plain('#a39a92', 0.35, 0.75, 0.06, true) }
+  private cab = new Cab(this.paints.concrete)
+  private wall = null as unknown as THREE.Material
+  /** Set while the camera sits in a cab. `from` is where it came from, for the way in. */
+  private riding: { key: number; begin: number; from: THREE.Vector3; turn: THREE.Quaternion; far: boolean } | null = null
   private mast = mastShape()
   private names: { element: HTMLButtonElement; hit: Hit | null; at: THREE.Vector3 }[] = []
   private flight: { from: THREE.Vector3; to: THREE.Vector3; offset0: THREE.Vector3; offset1: THREE.Vector3; begin: number; time: number } | null = null
@@ -91,7 +96,7 @@ export class World {
     this.dots = dots()
     this.ropes = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x1b2024 }))
     this.ropes.frustumCulled = false
-    this.scene.add(this.globe, this.cars.group, this.dots, this.ropes)
+    this.scene.add(this.globe, this.cars.group, this.dots, this.ropes, this.cab.group)
     this.globe.matrixAutoUpdate = false
     this.openTiles()
 
@@ -105,7 +110,7 @@ export class World {
 
     this.stream = new Stream(() => s.run.clock, (from, span) => {
       const at = toPlace(this.frame, this.controls.target.x, this.controls.target.y, this.controls.target.z)
-      return ask('scene', { from, to: from + span, origin: { lon: this.frame.lon, lat: this.frame.lat }, centre: { lon: at.lon, lat: at.lat }, reach: this.reach() * 1.3, groups: visibleGroups(), selected: s.vehicle.value?.key ?? -1 })
+      return ask('scene', { from, to: from + span, origin: { lon: this.frame.lon, lat: this.frame.lat }, centre: { lon: at.lon, lat: at.lat }, reach: this.reach() * 1.3, groups: visibleGroups(), selected: s.vehicle.value?.key ?? -1, ride: s.cab.value && s.vehicle.value ? { key: s.vehicle.value.key, hop: this.cab.known(performance.now(), s.vehicle.value.key) } : undefined })
     }, (f) => { s.tally.value = Array.from(f.tally); this.state.cars = f.count }, 0.04, 2.2, 0.25)
 
     for (let i = 0; i < (this.touch ? 7 : 14); i++) {
@@ -119,7 +124,7 @@ export class World {
     this.watch.observe(box)
     this.resize()
     const slowly = setInterval(() => void this.surroundings(), 400)
-    this.undo.push(() => clearInterval(slowly), s.shown.subscribe(() => { this.stream.stale = true }), s.vehicle.subscribe(() => { this.stream.stale = true }))
+    this.undo.push(() => clearInterval(slowly), s.shown.subscribe(() => { this.stream.stale = true }), s.vehicle.subscribe(() => { this.stream.stale = true }), s.cab.subscribe(() => { this.stream.stale = true }))
     void this.surroundings()
     requestAnimationFrame(this.draw)
   }
@@ -143,10 +148,10 @@ export class World {
     // only buildings near the middle throw shadows: the graphics library must sort out the others
     this.houses.autoDisableRendererCulling = false
     this.houses.errorTarget = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData ? 120 : this.touch ? 80 : 40
-    const wall = houses(this.light)
+    const wall = (this.wall = houses(this.light))
     this.terrain.addEventListener('load-model', ({ scene }: { scene: THREE.Object3D }) => {
       this.state.terrain++
-      scene.traverse((o) => { if (o instanceof THREE.Mesh) { o.receiveShadow = true; const m = o.material as THREE.MeshStandardMaterial; m.roughness = 1; m.metalness = 0; m.envMapIntensity = 0; photo(m, this.light) } })
+      scene.traverse((o) => { if (o instanceof THREE.Mesh) { o.receiveShadow = true; const m = o.material as THREE.MeshStandardMaterial; m.roughness = 1; m.metalness = 0; m.envMapIntensity = 0; photo(m, this.light); cuts(m, !!this.riding) } })
     })
     this.houses.addEventListener('load-model', ({ scene }: { scene: THREE.Object3D }) => {
       this.state.houses++
@@ -227,6 +232,8 @@ export class World {
       return out
     }
     pieces(tile.bed, this.paints.bed)
+    const deep = [...pieces(tile.deepBed, this.paints.deepBed), ...pieces(tile.deepRails, this.paints.deepRail)]
+    for (const m of deep) { m.receiveShadow = false; m.visible = !!this.riding }
     const fine = new THREE.Group(), near = pieces(tile.rails, this.paints.rail)
     fine.name = 'fine'
     add(tile.concrete, this.paints.concrete, true)
@@ -243,7 +250,7 @@ export class World {
     group.matrixAutoUpdate = false
     group.matrix.fromArray(between(at, this.frame))
     this.scene.add(group)
-    this.tracks.set(tile.key, { group, at, near })
+    this.tracks.set(tile.key, { group, at, near, deep })
     this.state.tracks++
     this.stream.stale = true
   }
@@ -321,7 +328,8 @@ export class World {
     const frame = this.stream.frame
     if (frame) this.carry(frame)
     const share = this.stream.share(), chosen = s.vehicle.value && frame ? this.spot(frame, s.vehicle.value.key, share) : null
-    if (chosen && s.follow.value) {
+    if (this.ride(frame, chosen, share, real, gap)) { /* the cab says where the camera is */ }
+    else if (chosen && s.follow.value) {
       const key = s.vehicle.value!.key
       if (this.followed?.key !== key) {
         this.followed = { key, at: chosen.clone() }
@@ -336,17 +344,12 @@ export class World {
     } else this.followed = null
 
     if (real - this.checked > 120) { this.checked = real; void this.ground(this.camera.position.x, this.camera.position.y).then((z) => { this.floor = z }); void this.ground(target.x, target.y).then((z) => { this.level = z }) }
-    if (this.level !== null && !this.followed && !this.flight) { const by = (this.level + 2 - target.z) * Math.min(1, gap / 250); target.z += by; this.camera.position.z += by }
-    // over a hill the camera is lifted, and it comes down again behind it
-    const low = this.camera.position.z - this.lift, want = this.floor === null ? this.lift : Math.max(0, this.floor + 3 - low)
-    this.lift += (want - this.lift) * Math.min(1, gap / 200)
-    if (this.lift < 0.01) this.lift = 0
-    this.camera.position.z = low + this.lift
-    this.controls.update()
+    if (this.riding) this.lift = 0
+    else this.above(gap)
 
     const distance = this.distance(), close = distance < 2600
-    this.camera.near = Math.min(20, distance * 0.02, Math.max(0.4, this.floor === null ? 0 : (this.camera.position.z - this.floor) * 0.15)); this.camera.updateProjectionMatrix()
-    this.light.aim(target, distance)
+    this.camera.near = this.riding ? 0.25 : Math.min(20, distance * 0.02, Math.max(0.4, this.floor === null ? 0 : (this.camera.position.z - this.floor) * 0.15)); this.camera.updateProjectionMatrix()
+    this.light.aim(target, this.riding ? 220 : distance)
     for (const tile of this.tracks.values()) if (tile !== 'loading') {
       tile.group.children[tile.group.children.length - 1]!.visible = close
       const eye = this.tmp.copy(this.camera.position).applyMatrix4(this.back.copy(tile.group.matrix).invert())
@@ -356,13 +359,79 @@ export class World {
     this.camera.updateMatrixWorld()
     this.terrain.update()
     if (this.houses.group.visible) this.houses.update()
-    if (frame) { this.cars.fill(frame, share, this.camera.position, (g) => colourOf(g, s.dark.value)); this.mark(frame, share) }
-    this.pin(chosen)
+    if (frame) { this.cars.fill(frame, share, this.camera.position, (g) => colourOf(g, s.dark.value), this.riding?.key); if (!this.riding) this.mark(frame, share) }
+    this.dots.visible = !this.riding
+    this.pin(this.riding ? null : chosen)
     this.renderer.shadowMap.needsUpdate = this.state.pictures % 2 === 0
     this.renderer.render(this.scene, this.camera)
     this.state.pictures++
   }
   private level: number | null = null
+
+  /** Keeps the free camera above the ground. */
+  private above(gap: number) {
+    const { target } = this.controls
+    if (this.level !== null && !this.followed && !this.flight) { const by = (this.level + 2 - target.z) * Math.min(1, gap / 250); target.z += by; this.camera.position.z += by }
+    // over a hill the camera is lifted, and it comes down again behind it
+    const low = this.camera.position.z - this.lift, want = this.floor === null ? this.lift : Math.max(0, this.floor + 3 - low)
+    this.lift += (want - this.lift) * Math.min(1, gap / 200)
+    if (this.lift < 0.01) this.lift = 0
+    this.camera.position.z = low + this.lift
+    this.controls.update()
+  }
+
+  /** Puts the camera into the cab of the selected vehicle, if that is wanted and possible. */
+  private ride(frame: SceneFrame | null, chosen: THREE.Vector3 | null, share: number, real: number, gap: number) {
+    const v = s.vehicle.value, ride = frame?.ride, { target } = this.controls
+    const at = s.cab.value && v && ride?.key === v.key ? frame!.keys.indexOf(v.key) : -1, axle = new THREE.Vector3()
+    if (at >= 0) ends(frame!, at, share, axle, new THREE.Vector3())
+    if (at < 0 || !this.cab.set(ride!, share, this.frame, axle, gap)) {
+      // a vehicle that is not out any more ends the ride. Between two stretches of the line the picture stands still for a moment
+      if (s.cab.value && v && frame?.gone === v.key) s.cab.value = false
+      if (!this.riding) return false
+      if (s.cab.value && v?.key === this.riding.key) return true
+      this.alight(chosen)
+      return false
+    }
+    const { eye, look, inside } = this.cab
+    if (this.riding?.key !== v!.key) {
+      this.riding = { key: v!.key, begin: real, from: this.camera.position.clone().sub(eye), turn: this.camera.quaternion.clone(), far: this.calm() || this.camera.position.distanceTo(eye) > 1500 }
+      this.flight = null; this.jump = false; this.controls.enabled = false; this.cab.ahead()
+      this.show(true)
+    }
+    const r = this.riding, t = r.far ? 1 : Math.min(1, (real - r.begin) / 1300), k = t * t * (3 - 2 * t)
+    this.camera.position.copy(eye).addScaledVector(r.from, 1 - k)
+    this.camera.quaternion.slerpQuaternions(r.turn, look, k)
+    this.camera.fov = 42 + (this.cab.field - 42) * k
+    this.cab.group.visible = k > 0.5
+    target.copy(this.cab.target)
+    this.light.dim(inside * k)
+    // the headlight points ahead, also when the head is turned
+    const beam = this.tmp.copy(target).sub(eye).normalize().transformDirection(this.camera.matrixWorldInverse)
+    BEAM.value.set(beam.x, beam.y, beam.z, Math.max(this.light.night.value, inside) * k)
+    if (real - this.told > 250) { this.told = real; s.cabView.value = { height: this.cab.height, slope: this.cab.slope, turned: this.cab.turned } }
+    return true
+  }
+  private told = 0
+
+  /** Back to the free camera, which draws back from the cab. */
+  private alight(chosen: THREE.Vector3 | null) {
+    const ahead = this.camera.getWorldDirection(new THREE.Vector3()).setZ(0).normalize(), { target } = this.controls
+    this.riding = null; this.controls.enabled = true
+    this.show(false); this.light.dim(0); BEAM.value.w = 0; s.cabView.value = null
+    this.camera.fov = 42
+    target.copy(this.camera.position).addScaledVector(ahead, 30)
+    const wanted = new THREE.Vector3(-ahead.x * 90 + ahead.y * 45, -ahead.y * 90 - ahead.x * 45, 55)
+    this.followed = chosen && s.follow.value ? { key: s.vehicle.value!.key, at: chosen.clone() } : null
+    this.fly((this.followed?.at ?? target).clone(), wanted, this.calm() ? 1 : 1500)
+  }
+  /** Tunnels, the cut through the ground and the headlight belong to the cab. */
+  private show(cab: boolean) {
+    this.cab.group.visible = cab
+    for (const tile of this.tracks.values()) if (tile !== 'loading') for (const m of tile.deep) m.visible = cab
+    this.terrain.forEachLoadedModel((scene) => scene.traverse((o) => { if (o instanceof THREE.Mesh) cuts(o.material as THREE.Material, cab) }))
+    cuts(this.wall, cab)
+  }
 
   /** On slow devices the picture gets simpler rather than jerky: first without shadows, then with fewer far buildings, then coarser. */
   private pace(gap: number) {
@@ -412,7 +481,10 @@ export class World {
     // the next stop and busy stations first: a label that would cover one of theirs is left out
     const rank = (h: Hit) => (h === this.called ? Infinity : h.visits)
     for (const n of this.names) n.element.classList.toggle('next', !!n.hit && n.hit === this.called)
-    for (const n of this.names.filter((x) => x.hit).sort((a, b) => (rank(b.hit!) > rank(a.hit!) ? 1 : -1))) put(n.element, n.at, n.element.textContent!.length * 7.2 + 18)
+    // from a cab only what comes soon is named, and nothing through the rock
+    const shown = (n: { at: THREE.Vector3 }) => !this.riding || (this.cab.inside < 0.5 ? n.at.distanceTo(this.camera.position) < 2500 : n.at.distanceTo(this.camera.position) < 150)
+    for (const n of this.names) if (!shown(n)) n.element.hidden = true
+    for (const n of this.names.filter((x) => x.hit && shown(x)).sort((a, b) => (rank(b.hit!) > rank(a.hit!) ? 1 : -1))) put(n.element, n.at, n.element.textContent!.length * 7.2 + 18)
     if (tag.element) { if (chosen) put(tag.element, chosen.clone().add(new THREE.Vector3(0, 0, 5))); else tag.element.hidden = true }
   }
   private ahead(at: THREE.Vector3) { return at.clone().sub(this.camera.position).dot(this.camera.getWorldDirection(new THREE.Vector3())) > 1 }
@@ -437,18 +509,20 @@ export class World {
 
   private listen() {
     const e = this.renderer.domElement
-    let down = { x: 0, y: 0, time: 0 }
+    let down = { x: 0, y: 0, time: 0 }, seen = { x: 0, y: 0 }
     const at = (ev: PointerEvent) => { const r = e.getBoundingClientRect(); return { x: ev.clientX - r.left, y: ev.clientY - r.top } }
-    e.addEventListener('pointerdown', (ev) => { down = { ...at(ev), time: performance.now() }; if (ev.button === 0 && !ev.ctrlKey && !ev.shiftKey) this.dragging = true })
+    e.addEventListener('pointerdown', (ev) => { down = { ...at(ev), time: performance.now() }; seen = at(ev); if (ev.button === 0 && !ev.ctrlKey && !ev.shiftKey) this.dragging = true })
     e.addEventListener('pointerup', (ev) => {
       this.dragging = false
       const p = at(ev)
       if (ev.button || Math.hypot(p.x - down.x, p.y - down.y) > 6 || performance.now() - down.time > 600) return
       const key = this.nearest(p.x, p.y, this.touch ? 22 : 12)
-      if (key) actions.vehicle(key)
+      if (key && key !== this.riding?.key) actions.vehicle(key)
     })
+    e.addEventListener('wheel', (ev) => { if (this.riding) { ev.preventDefault(); this.cab.zoom(1.0012 ** ev.deltaY) } }, { passive: false })
     e.addEventListener('pointermove', (ev) => {
       const p = at(ev)
+      if (this.dragging && this.riding) { this.cab.turn(p.x - seen.x, p.y - seen.y, e.clientHeight); seen = p; return }
       if (this.dragging && s.follow.value && Math.hypot(p.x - down.x, p.y - down.y) > 8) s.follow.value = false
       if (ev.pointerType !== 'mouse' || ev.buttons) return
       const key = this.nearest(p.x, p.y, 8)
@@ -461,17 +535,20 @@ export class World {
 
   private fly(to: THREE.Vector3, offset: THREE.Vector3, time: number) { this.flight = { from: this.controls.target.clone(), to, offset0: this.camera.position.clone().sub(this.controls.target), offset1: offset, begin: performance.now(), time } }
 
-  /** Moves to another place: a glide if it is near, else a fresh start above it. */
+  /** Moves to another place, unless the camera rides along: a glide if it is near, else a fresh start above it. */
   async goTo(place: Place, distance = 900) {
     const height = (await ask('enter', this.base, place.lon, place.lat)) + 2, offset = this.camera.position.clone().sub(this.controls.target), wanted = offset.clone().setLength(Math.min(distance, offset.length()))
     const to = new THREE.Vector3(...toLocal(this.frame, place.lon, place.lat, height)), far = to.distanceTo(this.controls.target)
+    if (this.riding) { if (s.cab.value) return; this.alight(null) }
     if (far < 6000) return this.fly(to, wanted, this.calm() ? 1 : 1400)
     this.rebase(place)
     this.controls.target.set(0, 0, height); this.level = null
     this.camera.position.copy(this.controls.target).addScaledVector(wanted, 3)
     this.fly(this.controls.target.clone(), wanted, this.calm() ? 1 : 1600)
   }
-  zoomBy(d: number) { const { target } = this.controls; this.fly(target.clone(), this.camera.position.clone().sub(target).multiplyScalar(2 ** -d), 250) }
+  /** Looks along the line again. */
+  lookAhead() { this.cab.ahead() }
+  zoomBy(d: number) { if (this.riding) return this.cab.zoom(2 ** (-d / 3)); const { target } = this.controls; this.fly(target.clone(), this.camera.position.clone().sub(target).multiplyScalar(2 ** -d), 250) }
   /** Where the view is, for going back to the map. */
   where() { const t = this.controls.target, p = toPlace(this.frame, t.x, t.y, t.z), o = this.camera.position.clone().sub(t); return { lon: p.lon, lat: p.lat, distance: o.length(), bearing: (Math.atan2(-o.x, -o.y) * 180) / Math.PI } }
   clockMoved() { this.stream.reset() }
@@ -481,7 +558,7 @@ export class World {
     this.watch.disconnect()
     for (const f of this.undo) f()
     for (const [key, tile] of this.tracks) if (tile !== 'loading') this.drop(key, tile.group)
-    this.controls.dispose(); this.cars.dispose(); this.light.dispose(); this.mast.dispose(); this.dots.geometry.dispose(); this.ropes.geometry.dispose(); (this.ropes.material as THREE.Material).dispose()
+    this.controls.dispose(); this.cars.dispose(); this.cab.dispose(); BEAM.value.w = 0; s.cabView.value = null; this.light.dispose(); this.mast.dispose(); this.dots.geometry.dispose(); this.ropes.geometry.dispose(); (this.ropes.material as THREE.Material).dispose()
     for (const m of [...Object.values(this.paints), this.dots.material as THREE.Material]) m.dispose()
     this.renderer.dispose(); this.renderer.forceContextLoss()
     this.box.replaceChildren()

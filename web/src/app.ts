@@ -30,6 +30,11 @@ export async function start(container: HTMLElement) {
     actions.vehicle = (key) => void openVehicle(key, false)
     connect()
     void loadBuses()
+    ;(window as unknown as { app: object }).app = { ask, openVehicle, ride } // for the browser tests
+    if (wish.train) {
+      const key = await ask('numbered', wish.train, clock())
+      if (key) { await openVehicle(key); if (wish.cab) return void ride(true) }
+    }
     if (wish.three) void enter3d(wish.look?.length === 5 && wish.look.every(Number.isFinite) ? wish.look : undefined)
   } catch (error) {
     console.error(error)
@@ -37,11 +42,11 @@ export async function start(container: HTMLElement) {
   }
 }
 
-/** Links may carry a moment, a station and the view, e.g. ?at=2027-01-12T10:28&station=8507000&view=3d, a camera: &look=lon,lat,distance,bearing,tilt, and a page of the guide: &guide=pulse */
+/** Links may carry a moment, a station and the view, e.g. ?at=2027-01-12T10:28&station=8507000&view=3d, a train by its number, also from its front: ?train=865&view=cab, a camera: &look=lon,lat,distance,bearing,tilt, and a page of the guide: &guide=pulse */
 function readLink() {
   const q = new URLSearchParams(location.search), at = q.get('at'), uic = Number(q.get('station')), clock = s.run.clock
   if (at) { const t = Date.parse(at + (at.length === 16 ? ':00Z' : 'Z')); if (Number.isFinite(t)) clock.jump((t - clock.origin) / 1000) }
-  return { station: uic ? stations.find((h) => h.uic === uic) : undefined, three: q.get('view') === '3d', guide: q.get('guide'), look: q.get('look')?.split(',').map(Number) }
+  return { station: uic ? stations.find((h) => h.uic === uic) : undefined, three: q.get('view') === '3d', cab: q.get('view') === 'cab', train: Number(q.get('train')), guide: q.get('guide'), look: q.get('look')?.split(',').map(Number) }
 }
 
 export async function loadBuses() {
@@ -81,7 +86,7 @@ export async function play(d: Demo) {
   if (s.guide.value) s.guide.value = { ...s.guide.value, open: true }
   s.shown.value = { trains: true, buses: true, trams: true, boats: true, cables: true }
   setClock((c) => { if (d.time === undefined) c.goLive(); else { c.jump(d.time); c.setSpeed(d.speed ?? 1) } })
-  s.follow.value = false; s.station.value = null; s.board.value = null
+  s.cab.value = false; s.follow.value = false; s.station.value = null; s.board.value = null
   s.vehicle.value = d.key === undefined ? null : await ask('vehicle', d.key, s.run.clock.now())
   if (d.look) return showIn3d(d.look)
   const at = d.at ?? (s.vehicle.value?.visible ? s.vehicle.value : null)
@@ -92,7 +97,7 @@ const setGuideAside = () => { if (s.guide.value?.open) s.guide.value = { ...s.gu
 
 export function openStation(h: Hit, fly = true) {
   setGuideAside()
-  s.vehicle.value = null; s.follow.value = false
+  s.cab.value = false; s.vehicle.value = null; s.follow.value = false
   if (s.station.value?.pack !== h.pack || s.station.value.station !== h.station) { s.board.value = null; s.tab.value = h.pack ? 'local' : 'departures' }
   s.station.value = h
   if (fly) goTo(h, h.visits > 300 ? 12.6 : 13.6)
@@ -101,11 +106,22 @@ export async function openVehicle(key: number, fly = true) {
   const v = await ask('vehicle', key, s.run.clock.now())
   setGuideAside()
   // in 3D a train is out of sight in seconds, so the camera goes along at once
+  s.cab.value = false
   s.follow.value = s.three.value === 'on' && v.visible
   s.vehicle.value = v
   if (fly && v.visible && !s.follow.value) goTo(v, 11)
 }
-export const closeVehicle = () => { s.vehicle.value = null; s.follow.value = false }
+export const closeVehicle = () => { s.cab.value = false; s.vehicle.value = null; s.follow.value = false }
+/** Takes the camera to the front of the selected vehicle, also from the map, or out again. */
+export async function ride(on: boolean) {
+  const v = s.vehicle.value
+  if (!on || !v?.visible) { s.cab.value = false; return }
+  // faster than ten times the landscape cannot follow
+  if (!s.run.clock.live && s.run.clock.speed > 10) setClock((c) => { const still = c.paused; c.setSpeed(1); if (still) c.pause(true) })
+  if (s.three.value !== 'on') await enter3d(undefined, true)
+  if (s.three.value !== 'on' || s.vehicle.value?.key !== v.key) return
+  s.follow.value = true; s.cab.value = true
+}
 export const closeStation = () => { s.station.value = null; s.board.value = null }
 
 function connect() {
@@ -121,7 +137,7 @@ function connect() {
   })
   setInterval(() => {
     const v = s.vehicle.value
-    if (v) void ask('vehicle', v.key, s.run.clock.now()).then((fresh) => { if (s.vehicle.value?.key === fresh.key) s.vehicle.value = fresh })
+    if (v) void ask('vehicle', v.key, s.run.clock.now()).then((fresh) => { if (s.vehicle.value?.key !== fresh.key) return; s.vehicle.value = fresh; if (!fresh.visible) s.cab.value = false })
   }, 500)
   let day = -1
   effect(() => {
@@ -129,4 +145,5 @@ function connect() {
     if (d !== day) { day = d; void ask('curve', d).then((c) => { if (d === day) s.curve.value = c }) }
   })
 }
+const clock = () => s.run.clock.now()
 export const secondsOfDay = () => s.second.value - dayOf(s.second.value) * DAY

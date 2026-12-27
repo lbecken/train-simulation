@@ -8,7 +8,7 @@ export const enum Structure { Ground, Bridge, Tunnel, Gallery }
 const enum Kind { Rail, Tram, Metro, Funicular }
 interface Index { wide: number; high: number; tiles: Record<string, [number, number]> }
 export interface Mesh { position: Float32Array; normal: Float32Array; uv?: Float32Array; index: Uint32Array; /** Pieces of a big mesh: first index, number, middle x, y, z and radius of each. */ parts?: Float64Array }
-export interface TrackTile { key: string; lon: number; lat: number; bed: Mesh; rails: Mesh; concrete: Mesh; platforms: Mesh; masts: Float32Array; wires: Float32Array }
+export interface TrackTile { key: string; lon: number; lat: number; bed: Mesh; rails: Mesh; concrete: Mesh; platforms: Mesh; masts: Float32Array; wires: Float32Array; /** Tracks in tunnels, seen only from the cab. */ deepBed: Mesh; deepRails: Mesh }
 
 /** A smoothed centre line: x, y in the flat grid of geo.ts, z in metres. */
 interface Line { kind: Kind; service: boolean; wire: boolean; used: boolean; gauge: number; x: Float64Array; y: Float64Array; z: Float32Array; structure: Uint8Array }
@@ -113,7 +113,7 @@ export class Rails {
   }
 
   private async build(key: string, lon: number, lat: number, lines: Line[], areas: Float64Array[]): Promise<TrackTile> {
-    const frame = local(lon, lat), bed = new Builder(), rails = new Builder(), concrete = new Builder(), platforms = new Builder(), masts: number[] = [], wires: number[] = []
+    const frame = local(lon, lat), open = [new Builder(), new Builder()] as const, deep = [new Builder(), new Builder()] as const, concrete = new Builder(), platforms = new Builder(), masts: number[] = [], wires: number[] = []
     for (const line of lines) {
       const n = line.x.length, at = Array.from({ length: n }, (_, i) => toLocal(frame, line.x[i]! / KX, line.y[i]! / KY, line.z[i]!)), along = new Float64Array(n), side: [number, number][] = []
       for (let i = 1; i < n; i++) along[i] = along[i - 1]! + Math.hypot(at[i]![0] - at[i - 1]![0], at[i]![1] - at[i - 1]![1])
@@ -123,28 +123,27 @@ export class Rails {
         const structure = line.structure[from]!
         let to = from + 1
         while (to < n - 1 && line.structure[to] === structure) to++
-        if (structure !== Structure.Tunnel) {
-          if (line.kind !== Kind.Tram) {
-            const base = bed.p.length / 3, w = BED.length
-            for (let i = from; i <= to; i++) for (const [s, h, ns, nz] of BED) bed.vertex(at[i]![0] - side[i]![0] * s * narrow, at[i]![1] - side[i]![1] * s * narrow, at[i]![2] + h, -side[i]![0] * ns, -side[i]![1] * ns, nz, s * narrow, along[i]! % 6000)
-            for (let i = 0; i < to - from; i++) for (let k = 0; k < w - 1; k++) { const a = base + i * w + k; bed.quad(a, a + 1, a + w + 1, a + w) }
-          }
-          for (const s of [-half, half]) {
-            const base = rails.p.length / 3, r = 0.036, low = line.kind === Kind.Tram ? -0.02 : -0.17
-            for (let i = from; i <= to; i++) {
-              const [px, py, pz] = at[i]!, [lx, ly] = side[i]!, x = (o: number) => px - lx * (s + o), y = (o: number) => py - ly * (s + o)
-              rails.vertex(x(-r), y(-r), pz + low, lx, ly, 0); rails.vertex(x(-r), y(-r), pz, lx, ly, 0.3); rails.vertex(x(-r), y(-r), pz, 0, 0, 1); rails.vertex(x(r), y(r), pz, 0, 0, 1); rails.vertex(x(r), y(r), pz, -lx, -ly, 0.3); rails.vertex(x(r), y(r), pz + low, -lx, -ly, 0)
-            }
-            for (let i = 0; i < to - from; i++) { const a = base + i * 6; rails.quad(a, a + 1, a + 7, a + 6); rails.quad(a + 2, a + 3, a + 9, a + 8); rails.quad(a + 4, a + 5, a + 11, a + 10) }
-          }
-          if (structure === Structure.Bridge) await this.bridge(concrete, line, at, side, along, from, to)
-          if (line.wire && line.kind === Kind.Rail) this.overhead(masts, wires, line, at, side, along, from, to)
+        const [bed, rails] = structure === Structure.Tunnel ? deep : open
+        if (line.kind !== Kind.Tram || structure === Structure.Tunnel) {
+          const base = bed.p.length / 3, w = BED.length
+          for (let i = from; i <= to; i++) for (const [s, h, ns, nz] of BED) bed.vertex(at[i]![0] - side[i]![0] * s * narrow, at[i]![1] - side[i]![1] * s * narrow, at[i]![2] + h, -side[i]![0] * ns, -side[i]![1] * ns, nz, s * narrow, along[i]! % 6000)
+          for (let i = 0; i < to - from; i++) for (let k = 0; k < w - 1; k++) { const a = base + i * w + k; bed.quad(a, a + 1, a + w + 1, a + w) }
         }
+        for (const s of [-half, half]) {
+          const base = rails.p.length / 3, r = 0.036, low = line.kind === Kind.Tram ? -0.02 : -0.17
+          for (let i = from; i <= to; i++) {
+            const [px, py, pz] = at[i]!, [lx, ly] = side[i]!, x = (o: number) => px - lx * (s + o), y = (o: number) => py - ly * (s + o)
+            rails.vertex(x(-r), y(-r), pz + low, lx, ly, 0); rails.vertex(x(-r), y(-r), pz, lx, ly, 0.3); rails.vertex(x(-r), y(-r), pz, 0, 0, 1); rails.vertex(x(r), y(r), pz, 0, 0, 1); rails.vertex(x(r), y(r), pz, -lx, -ly, 0.3); rails.vertex(x(r), y(r), pz + low, -lx, -ly, 0)
+          }
+          for (let i = 0; i < to - from; i++) { const a = base + i * 6; rails.quad(a, a + 1, a + 7, a + 6); rails.quad(a + 2, a + 3, a + 9, a + 8); rails.quad(a + 4, a + 5, a + 11, a + 10) }
+        }
+        if (structure === Structure.Bridge) await this.bridge(concrete, line, at, side, along, from, to)
+        if (line.wire && line.kind === Kind.Rail && structure !== Structure.Tunnel) this.overhead(masts, wires, line, at, side, along, from, to)
         from = to
       }
     }
     for (const area of areas) platform(platforms, frame, area)
-    return { key, lon, lat, bed: bed.pieces(true), rails: rails.pieces(false), concrete: concrete.mesh(false), platforms: platforms.mesh(true), masts: Float32Array.from(masts), wires: Float32Array.from(wires) }
+    return { key, lon, lat, bed: open[0].pieces(true), rails: open[1].pieces(false), deepBed: deep[0].pieces(true), deepRails: deep[1].pieces(false), concrete: concrete.mesh(false), platforms: platforms.mesh(true), masts: Float32Array.from(masts), wires: Float32Array.from(wires) }
   }
 
   /** A plain concrete deck under the track, and piers where it runs high above the ground. */

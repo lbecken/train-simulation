@@ -89,6 +89,8 @@ const calls = {
     return rows.sort((a, b) => a.time - b.time).slice(0, limit)
   },
   vehicle: (key: number, time: number) => fleets[keyPack(key)]!.info(key, ...at(time)),
+  /** The train with a number that is under way, or comes next, as in links. */
+  numbered: (number: number, time: number) => fleets[0]!.numbered(number, ...at(time)),
   route: (key: number) => fleets[keyPack(key)]!.route(key),
   curve: (day: number) => fleets[0]!.curve(day, (g) => g <= 4),
   place: (key: number, station: number) => fleets[keyPack(key)]!.hit(station),
@@ -124,8 +126,8 @@ const calls = {
 export type Calls = typeof calls
 
 function buffers(name: keyof Calls, value: unknown): ArrayBuffer[] {
-  if (name === 'frame' || name === 'scene') { const f = value as Frame | SceneFrame; return [f.data.buffer as ArrayBuffer, f.keys.buffer as ArrayBuffer] }
-  if (name === 'tracks') { const t = value as TrackTile; return [...[t.bed, t.rails, t.concrete, t.platforms].flatMap((m) => [m.position, m.normal, m.index, ...(m.uv ? [m.uv] : []), ...(m.parts ? [m.parts] : [])]), t.masts, t.wires].map((a) => a.buffer as ArrayBuffer) }
+  if (name === 'frame' || name === 'scene') { const f = value as Frame | SceneFrame; const line = (f as SceneFrame).ride?.line; return [f.data.buffer as ArrayBuffer, f.keys.buffer as ArrayBuffer, ...(line ? [line.data.buffer as ArrayBuffer] : [])] }
+  if (name === 'tracks') { const t = value as TrackTile; return [...[t.bed, t.rails, t.concrete, t.platforms, t.deepBed, t.deepRails].flatMap((m) => [m.position, m.normal, m.index, ...(m.uv ? [m.uv] : []), ...(m.parts ? [m.parts] : [])]), t.masts, t.wires].map((a) => a.buffer as ArrayBuffer) }
   return []
 }
 

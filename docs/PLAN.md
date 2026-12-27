@@ -5,7 +5,7 @@ tracks, roads and lakes, driven by the official 2027 timetable and the current S
 Pick a region or a station, watch it in 3D, and read its departure board.
 
 Status: the living map (phase 1), the 3D view of the whole country (phase 2), the models of real vehicles
-(phase 3) and the guide are built. Next are the driver's-eye camera, the diorama mode and sound.
+(phase 3), the guide and the ride at the front of every vehicle are built. Next are the diorama mode and sound.
 
 ![Every train in Switzerland, computed from the 2027 timetable](images/feasibility-2027-01-12.png)
 
@@ -115,7 +115,7 @@ All of these are free, and the web layers load in a browser without a key.
 | Track routes, platforms, line speeds | OpenStreetMap | Used for the routing test; 92% of main track has a speed limit |
 | Track heights, bridges, tunnels | swisstopo swissTLM3D | Every single track in 3D; on the surface it matches the terrain closely |
 | Exact platform edges | data.sbb.ch | Platform numbers for 978 stations |
-| Terrain, buildings, trees | swisstopo 3D tiles | Buildings have no textures, but include station halls and platform roofs |
+| Terrain, buildings | swisstopo 3D tiles | Buildings have no textures, but include station halls and platform roofs |
 | Aerial photo, relief, base map | swisstopo | Free within a fair-use limit |
 | Boat routes | OpenStreetMap | The official data has only short ferries, no lake cruises |
 
@@ -165,8 +165,9 @@ Each phase ends with something you can open and use.
 1. **Living map (built).** Data build, national 2D map with all vehicles, time control, station boards.
 2. **3D view (built).** Trains centred at platforms; terrain, buildings, tracks, bridges, platforms, overhead line and all vehicles to scale, everywhere in the country, by day and night.
 3. **Real vehicles (built).** Today's train types, trams, buses, boats, funiculars and cable cars recognisable by their
-   shape, in the 3D view only. Still open: trees, signals, tram wires and station furniture.
-4. **Depth.** Guide (built), driver's-eye camera, diorama mode, sound.
+   shape, in the 3D view only. Trees and signals are left out on purpose: the simulator
+   is about times, routes and the map. Still open: tram wires and station furniture.
+4. **Depth.** Guide (built), ride at the front of every vehicle (built), diorama mode, sound.
 5. **Finish.** Phones, accessibility, all languages, offline use.
 
 ## Risks

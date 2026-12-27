@@ -6,6 +6,7 @@ import { hover, tag } from '../map'
 import { colourOf } from '../palette'
 import * as s from '../store'
 import { enter3d, leave3d, place3d, showCountry, zoomBy } from '../view'
+import { Cab } from './Cab'
 import { Panel } from './Panel'
 import { Button } from './parts'
 import { ClockFace, TimeBar } from './Time'
@@ -14,7 +15,7 @@ export function App() {
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
     void start(box.current!)
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && !(e.target instanceof HTMLInputElement)) { if (s.guideShown.value) closeGuide(); else if (s.vehicle.value) closeVehicle(); else closeStation() } }
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && !(e.target instanceof HTMLInputElement)) { if (s.cab.value) s.cab.value = false; else if (s.guideShown.value) closeGuide(); else if (s.vehicle.value) closeVehicle(); else closeStation() } }
     addEventListener('keydown', key)
     return () => removeEventListener('keydown', key)
   }, [])
@@ -34,6 +35,7 @@ export function App() {
           <Button icon="plus" label={t().zoomIn} class="square" onClick={() => zoomBy(1)} /><Button icon="minus" label={t().zoomOut} class="square" onClick={() => zoomBy(-1)} /><Button icon="whole" label={t().whole} class="square" onClick={() => showCountry()} />
         </div>
         {(s.three.value === 'loading' || s.three.value === 'failed') && <p class="status" role="status">{s.three.value === 'failed' ? t().threeFailed : t().threeLoading}</p>}
+        <Cab />
         <Credits />
         <TimeBar />
       </> : <Loading />}

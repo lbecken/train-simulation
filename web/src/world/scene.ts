@@ -9,10 +9,17 @@ import { DESIGNS, pivots, vehicleOf } from './town'
 
 export const enum Shape { Coach, Double, Loco, Tram, Bus, Boat, Cabin, Slope }
 export const SHAPES = 8
-export interface SceneRequest { from: number; to: number; origin: { lon: number; lat: number }; centre: { lon: number; lat: number }; reach: number; groups: boolean[]; selected: number }
+export interface SceneRequest { from: number; to: number; origin: { lon: number; lat: number }; centre: { lon: number; lat: number }; reach: number; groups: boolean[]; selected: number; /** The vehicle in whose cab the camera sits, and the stretch of its line that is known already. */ ride?: { key: number; hop: number } }
 /** Per car: front and rear axle at both moments (12), length, shape, colours, cab ends (1 front, 2 rear), hidden in a tunnel, group, design, turned around. */
-export interface SceneFrame { from: number; to: number; data: Float32Array; keys: Float64Array; count: number; tally: Int32Array; at: { lon: number; lat: number } }
+export interface SceneFrame { from: number; to: number; data: Float32Array; keys: Float64Array; count: number; tally: Int32Array; at: { lon: number; lat: number }; ride?: Ride; /** The vehicle whose cab was asked for, if it is not on its way. */ gone?: number }
 export const STRIDE3 = 20
+/** Where the front of a vehicle is on its line at both moments, and the line itself if it was not known yet. */
+export interface Ride { key: number; mode: Mode; hop: number; s0: number; s1: number; line?: Line3 }
+/** The line around a vehicle: per point its place (3), height above sea level, whether it lies in a tunnel, the free width to the left and to the right, and the distance to the middle of a stop. `gates` are the ends of tunnels, where they start and where they end. */
+export interface Line3 { hop: number; first: number; step: number; count: number; data: Float32Array; gates: { s: number; into: boolean }[]; at: { lon: number; lat: number } }
+export const RIDE = 8
+/** For each mode of transport: metres between two points of the line, and how far it is shown ahead. */
+const LINE: [number, number][] = [[10, 1200], [4, 500], [5, 400], [20, 1500], [5, 500], [10, 900]]
 
 let space = new Float32Array(STRIDE3 * 1024), names = new Float64Array(1024)
 interface Made { length: number; pivots: [number, number]; design: number; turned: boolean }
@@ -27,7 +34,7 @@ function carsOf(f: Fleet, v: Vehicle): Made[] {
 
 export function scene(q: SceneRequest, fleets: (Fleet | undefined)[], rails: Rails, land: Land): SceneFrame {
   const frame = local(q.origin.lon, q.origin.lat), day = dayOf(q.from), sec = q.from - day * DAY, tally = new Int32Array(GROUPS)
-  let n = 0
+  let n = 0, ride: Ride | undefined
   buses.length = slopes.length = 0
   for (const f of fleets) {
     if (!f) continue
@@ -42,13 +49,14 @@ export function scene(q: SceneRequest, fleets: (Fleet | undefined)[], rails: Rai
       let b = f.locate(v, q.to - own)
       a = now ?? b; b ??= a
       if (!a || !b) continue
+      if (v.key === q.ride?.key) ride = cab(f, v, a, b, q.ride.hop, frame, q.origin, rails, land)
       const lon = xToLon(a.x), lat = yToLat(a.y), away = Math.hypot((lon - q.centre.lon) * KX, (lat - q.centre.lat) * KY)
       if (away > q.reach + v.length && !chosen) continue
       n = put(f, v, a, b, away, n, frame, rails, land)
     }
   }
   apart()
-  return { from: q.from, to: q.to, data: space.slice(0, n * STRIDE3), keys: names.slice(0, n), count: n, tally, at: q.origin }
+  return { from: q.from, to: q.to, data: space.slice(0, n * STRIDE3), keys: names.slice(0, n), count: n, tally, at: q.origin, ride, gone: q.ride && !ride ? q.ride.key : undefined }
 }
 
 function put(f: Fleet, v: Vehicle, a: Spot, b: Spot, away: number, n: number, frame: Local, rails: Rails, land: Land): number {
@@ -118,6 +126,41 @@ function apart() {
     }
     list.forEach((b, i) => aside(b.first, b.cars, Math.max(by[i]![0]!, LANE - 9.3), Math.max(by[i]![1]!, LANE - 9.3)))
   }
+}
+
+/** What the camera at the front of a vehicle needs to know about the way ahead. */
+function cab(f: Fleet, v: Vehicle, a: Spot, b: Spot, known: number, frame: Local, origin: { lon: number; lat: number }, rails: Rails, land: Land): Ride {
+  const [step, ahead] = LINE[v.mode]!, length = carsOf(f, v).reduce((s, c) => s + c.length, 0), way = f.line(v, a, b, length, 60, ahead, step), ride: Ride = { key: v.key, mode: v.mode, hop: a.hop, s0: way.s0, s1: way.s1 }
+  if (known === a.hop || way.points.length < 2) return ride
+  const n = way.points.length, data = new Float32Array(n * RIDE), rail = v.mode === Mode.Train || v.mode === Mode.Tram, side = v.mode === Mode.Bus ? LANE : v.mode === Mode.Cable ? ROPES : 0
+  const lay = (p: Axle, dx: number, dy: number) => { const k = Math.floor(p.vertex); return place(f, v, p, { ...a, vertex: k, along: p.vertex - k }, xToLon(p.x), yToLat(p.y), dx, dy, 1, 0, rails, land) }
+  const way2 = (i: number): [number, number] => { const p = way.points[Math.max(0, i - 1)]!, q = way.points[Math.min(n - 1, i + 1)]!; return [(xToLon(q.x) - xToLon(p.x)) * KX, (yToLat(q.y) - yToLat(p.y)) * KY] }
+  const free: [number, number][] = [], under: boolean[] = []
+  for (let i = 0; i < n; i++) {
+    const p = way.points[i]!, [dx, dy] = way2(i), l = Math.hypot(dx, dy) || 1, nx = dy / l, ny = -dx / l
+    let [x, y, z, deep] = lay(p, dx, dy)
+    if (rail && !deep && rails.snap(x * KX, y * KY, dx, dy, z) === null) deep = f.under(p)
+    data.set(toLocal(frame, x + (nx * side) / KX, y + (ny * side) / KY, z), i * RIDE)
+    const near = p.stop < length / 2 + 25
+    // how far the tunnel reaches to each side: up to the outermost track beside this one, and past the platforms at a stop
+    const room = (hand: 1 | -1) => { let last = 0; for (let d = 0.8; d < (near ? 17 : 13) && (near || d - last < 5.6); d += 0.7) if (rails.snap(x * KX + nx * d * hand, y * KY + ny * d * hand, dx, dy, z, 0.5)) last = d; return last + (near ? 5.6 : 2.7) }
+    under.push(deep); free.push(deep ? [room(-1), room(1)] : [2.7, 2.7])
+    data[i * RIDE + 3] = z; data[i * RIDE + 4] = deep ? 1 : 0; data[i * RIDE + 7] = Math.max(0, p.stop - length / 2)
+  }
+  // the walls run smoothly: first as wide as the widest place nearby, then evened out
+  const wide = free.map((_, i) => [0, 1].map((k) => Math.max(...free.slice(Math.max(0, i - 2), i + 3).map((x) => x[k]!))))
+  for (let i = 0; i < n; i++) for (const k of [0, 1]) { const w = wide.slice(Math.max(0, i - 1), i + 2); data[i * RIDE + 5 + k] = w.reduce((s, x) => s + x[k]!, 0) / w.length }
+  const gates: Line3['gates'] = []
+  for (let i = 0; i + 1 < n; i++) {
+    if (under[i] === under[i + 1]) continue
+    // find the end of the tunnel to half a metre
+    let lo = 0, hi = step
+    const [dx, dy] = way2(i)
+    for (let k = 0; k < 5; k++) { const mid = (lo + hi) / 2; if (lay(way.on((way.first + i) * step + mid), dx, dy)[3] === under[i]) lo = mid; else hi = mid }
+    gates.push({ s: (way.first + i) * step + hi, into: under[i + 1]! })
+  }
+  ride.line = { hop: a.hop, first: way.first, step, count: n, data, gates, at: origin }
+  return ride
 }
 
 function place(f: Fleet, v: Vehicle, axle: Axle, at: Spot, lon: number, lat: number, dx: number, dy: number, ahead: 1 | -1, away: number, rails: Rails, land: Land): [number, number, number, boolean] {
