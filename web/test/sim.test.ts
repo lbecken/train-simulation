@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
 import { beforeAll, describe, expect, test } from 'vitest'
-import { Fleet, Group, keyTrip, metresAt, Mode } from '../src/sim'
+import { Fleet, Group, keyDay, keyTrip, metresAt, Mode } from '../src/sim'
 
 const load = (name: string, pack: number) => {
   const raw = gunzipSync(readFileSync(new URL(`../public/data/${name}.sns`, import.meta.url)))
@@ -124,6 +124,30 @@ describe('boards', () => {
     expect(rows.length).toBeGreaterThan(5)
     expect(known.length / rows.length).toBeGreaterThan(0.85)
     expect(rows[0]!.group).toBe(Group.Long)
+  })
+})
+
+describe('trains at platforms', () => {
+  test('trains that start, end or reverse stand centred at their platform', () => {
+    let standing = 0, centred = 0
+    for (let t = 8 * HOUR; t < 9 * HOUR; t += 600) {
+      main.update(tuesday, t)
+      for (const v of main.active.values()) {
+        const at = v.mode === Mode.Train ? main.locate(v, t - (keyDay(v.key) - tuesday) * 86400) : null
+        if (!at?.standing) continue
+        const cars = main.body(v, at), a = cars[0]!, b = cars[cars.length - 1]!, off = Math.hypot((a.x + b.x) / 2 - at.x, (a.y + b.y) / 2 - at.y) * metresAt(at.y)
+        standing++
+        if (off < 15) centred++
+      }
+    }
+    expect(standing).toBeGreaterThan(500)
+    expect(centred / standing).toBeGreaterThan(0.9)
+  })
+
+  test('a train that turns around is one vehicle, not two', () => {
+    const d = main.day(tuesday), at = new Map([...d.trip].map((trip, i) => [trip, i]))
+    expect(d.next.size).toBeGreaterThan(5000)
+    for (const [trip, next] of d.next) expect(d.until[at.get(trip)!]).toBe(d.from[at.get(next)!])
   })
 })
 

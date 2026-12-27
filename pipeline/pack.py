@@ -17,7 +17,7 @@ from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 
 import formations
-from matched import load_paths
+from matched import load_paths, load_tails
 from timetable import connect
 
 PACKS = {"main": (0, 1, 3, 4, 5), "bus": (2,)}
@@ -139,6 +139,16 @@ def pack(work, out, formation_csv, codes_csv, pack_name):
         p_frac.append(np.asarray(fr))
         p_len.append(round(length))
         p_start.append(p_start[-1] + len(pts))
+    # the track beyond the ends of a path is stored as further paths without times
+    tails, ends = load_tails(work, len(head))
+    ends = ends[ids]
+    wanted = np.unique(ends[ends >= 0])
+    for i in wanted:
+        p_xy.append(tails[i])
+        p_frac.append(np.zeros(len(tails[i]), np.uint16))
+        p_len.append(0)
+        p_start.append(p_start[-1] + len(tails[i]))
+    ends = np.where(ends >= 0, np.searchsorted(wanted, np.maximum(ends, 0)) + len(ids), -1)
     p_xy, p_frac = np.concatenate(p_xy), np.concatenate(p_frac)
 
     # how important each station is, so the map can label the important ones first: calls per day,
@@ -193,6 +203,7 @@ def pack(work, out, formation_csv, codes_csv, pack_name):
         "stopPlatform": (i32([text[stops[s][4]] if stops[s][4] in text else 0 for s in used]), "shuffle"),
         "patternMode": (u8([p[1] for p in keep]), ""), "patternStart": (i32(pat_start), "delta shuffle"),
         "patternStop": (i32(pat_stop), "delta shuffle"), "patternPath": (i32(pat_hop), "delta shuffle"),
+        "pathBefore": (i32(ends[:, 0]), "shuffle"), "pathAfter": (i32(ends[:, 1]), "shuffle"),
         "pathStart": (i32(p_start), "delta shuffle"), "pathLength": (i32(p_len), "shuffle"),
         "pathLon": (i32(p_xy[:, 0]), "delta shuffle"), "pathLat": (i32(p_xy[:, 1]), "delta shuffle"), "pathTime": (u16(p_frac), "delta shuffle"),
         "timeStart": (i32(time_start), "delta shuffle"), "timeValue": (u16([x for t in times for x in t]), "shuffle"),

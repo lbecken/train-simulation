@@ -32,6 +32,8 @@ const DWELL = [40, 15, 12, 60, 30, 20]
 /** Brisk average speed between two stops, metres per second. */
 const BRISK = [35, 11, 17, 8, 8, 8]
 const LAYOVER = [240, 60, 45, 240, 60, 30]
+/** Longest wait between two services, in minutes, for which the vehicle stays at the platform. */
+const STAY = [70, 25, 20, 40, 40, 0]
 
 export interface BoardRow { key: number; time: number; line: string; cat: string; group: number; mode: number; place: string; via: string[]; platform: string; number: number; stop: string; day: number }
 export interface StopInfo { name: string; station: number; arr: number; dep: number; platform: string; passed: boolean }
@@ -48,6 +50,9 @@ export interface Vehicle {
   arr: Float64Array; dep: Float64Array; length: number; cursor: number
 }
 
+/** All services of one timetable day. `from` and `until` say when each vehicle is on the map, in seconds. */
+interface Day { trip: Int32Array; start: Int32Array; end: Int32Array; from: Float64Array; until: Float64Array; next: Map<number, number>; prev: Map<number, number> }
+
 const TRIPS = 2 ** 21
 export const makeKey = (pack: number, trip: number, day: number) => pack + 2 * (trip + TRIPS * (day + 1))
 export const keyPack = (key: number) => key % 2
@@ -62,7 +67,7 @@ export class Fleet {
   readonly stationName; readonly stationX: Float64Array; readonly stationY: Float64Array; readonly stationVisits; readonly stationUic
   readonly stopStation; readonly stopPlatform
   readonly patternMode; readonly patternStart; readonly patternStop; readonly patternPath
-  readonly pathStart; readonly pathTime; readonly px: Float64Array; readonly py: Float64Array; readonly pathLength
+  readonly pathStart; readonly pathTime; readonly px: Float64Array; readonly py: Float64Array; readonly pathLength; readonly pathBefore; readonly pathAfter
   readonly timeStart; readonly timeValue; readonly timeEnd: Int32Array
   readonly label; readonly labels: number; readonly labelGroup: Uint8Array
   readonly service; readonly serviceBytes: number
@@ -70,7 +75,7 @@ export class Fleet {
   readonly patternTrip: Int32Array
   private seconds = new Map<number, number>()
   private stationCalls?: { start: Int32Array; pattern: Int32Array; index: Int32Array }
-  private days = new Map<number, { trip: Int32Array; start: Int32Array; end: Int32Array }>()
+  private days = new Map<number, Day>()
   active = new Map<number, Vehicle>()
   private names?: string[]
 
@@ -82,7 +87,7 @@ export class Fleet {
     this.stationX = Float64Array.from(i32('stationLon'), (v) => lonToX(v / 1e6)); this.stationY = Float64Array.from(i32('stationLat'), (v) => latToY(v / 1e6))
     this.stopStation = i32('stopStation'); this.stopPlatform = i32('stopPlatform')
     this.patternMode = file.get('patternMode'); this.patternStart = i32('patternStart'); this.patternStop = i32('patternStop'); this.patternPath = i32('patternPath')
-    this.pathStart = i32('pathStart'); this.pathTime = file.get('pathTime') as Uint16Array; this.pathLength = i32('pathLength')
+    this.pathStart = i32('pathStart'); this.pathTime = file.get('pathTime') as Uint16Array; this.pathLength = i32('pathLength'); this.pathBefore = i32('pathBefore'); this.pathAfter = i32('pathAfter')
     this.px = Float64Array.from(i32('pathLon'), (v) => lonToX(v / 1e6)); this.py = Float64Array.from(i32('pathLat'), (v) => latToY(v / 1e6))
     this.timeStart = i32('timeStart'); this.timeValue = file.get('timeValue') as Uint16Array
     this.timeEnd = new Int32Array(this.timeStart.length - 1)
@@ -105,17 +110,51 @@ export class Fleet {
   platform(stop: number) { return this.strings[this.stopPlatform[stop]!]! }
   runs(trip: number, day: number) { return day >= 0 && day < this.meta.days && ((this.service[this.tripService[trip]! * this.serviceBytes + (day >> 3)]! >> (day & 7)) & 1) === 1 }
 
-  /** All services of one timetable day, in minutes after midnight. */
-  day(day: number) {
+  day(day: number): Day {
     const known = this.days.get(day)
     if (known) return known
     const trips: number[] = []
     for (let i = 0; i < this.tripPattern.length; i++) if (this.runs(i, day)) trips.push(i)
     const trip = Int32Array.from(trips), start = trip.map((t) => this.tripT0[t]!), end = trip.map((t) => this.tripT0[t]! + this.timeEnd[this.tripTime[t]!]!)
-    const made = { trip, start, end }
+    const from = new Float64Array(trip.length), until = new Float64Array(trip.length)
+    for (let i = 0; i < trip.length; i++) { const wait = LAYOVER[this.patternMode[this.tripPattern[trip[i]!]!]!]!; from[i] = start[i]! * 60 - wait; until[i] = end[i]! * 60 + wait }
+    const made: Day = { trip, start, end, from, until, next: new Map(), prev: new Map() }
+    this.turnarounds(made)
     if (this.days.size > 3) this.days.delete(this.days.keys().next().value!)
     this.days.set(day, made)
     return made
+  }
+
+  /**
+   * A train that ends its journey usually leaves again from the same track as the next service. The timetable does not
+   * say so, but if nothing else uses the track in between and the operator is the same, it is shown as one waiting vehicle.
+   */
+  private turnarounds(d: Day) {
+    const calls = new Map<number, { time: number; i: number; what: 0 | 1 | 2 }[]>(), add = (stop: number, time: number, i: number, what: 0 | 1 | 2) => { const l = calls.get(stop); if (l) l.push({ time, i, what }); else calls.set(stop, [{ time, i, what }]) }
+    const ends = new Set<number>()
+    for (const t of d.trip) ends.add(this.patternStop[this.patternStart[this.tripPattern[t]! + 1]! - 1]!)
+    for (let i = 0; i < d.trip.length; i++) {
+      const trip = d.trip[i]!, p = this.tripPattern[trip]!, s = this.patternStart[p]!, e = this.patternStart[p + 1]! - 1
+      if (ends.has(this.patternStop[s]!)) add(this.patternStop[s]!, d.start[i]!, i, 0)
+      add(this.patternStop[e]!, d.end[i]!, i, 1)
+      if (this.patternMode[p] !== Mode.Train) continue
+      const k = this.timeStart[this.tripTime[trip]!]!
+      for (let j = 0, t = this.tripT0[trip]!; j < e - s; j++) { t += this.timeValue[k + 2 * j]! + this.timeValue[k + 2 * j + 1]!; if (j && ends.has(this.patternStop[s + j]!)) add(this.patternStop[s + j]!, t, i, 2) }
+    }
+    const operator = (i: number) => this.label[3 * this.labels + this.tripLabel[d.trip[i]!]!]
+    for (const list of calls.values()) {
+      list.sort((a, b) => a.time - b.time || b.what - a.what)
+      let waiting = -1
+      for (const c of list) {
+        if (c.what === 1) waiting = c.i
+        else if (c.what === 0 && waiting >= 0 && c.time - d.end[waiting]! <= STAY[this.patternMode[this.tripPattern[d.trip[c.i]!]!]!]! && operator(waiting) === operator(c.i)) {
+          const swap = Math.max(d.end[waiting]! * 60 + (c.time - d.end[waiting]!) * 30, c.time * 60 - LAYOVER[0]!)
+          d.until[waiting] = swap; d.from[c.i] = swap
+          d.next.set(d.trip[waiting]!, d.trip[c.i]!); d.prev.set(d.trip[c.i]!, d.trip[waiting]!)
+          waiting = -1
+        } else waiting = -1
+      }
+    }
   }
 
   /** Timetable minutes for every stop: [arrival, departure, ...]. */
@@ -176,10 +215,8 @@ export class Fleet {
       if (day - back < 0 || day - back >= this.meta.days) continue
       const d = this.day(day - back), t = sec + back * 86400
       for (let i = 0; i < d.trip.length; i++) {
-        if (d.start[i]! * 60 - 240 > t || d.end[i]! * 60 + 240 < t) continue
-        const trip = d.trip[i]!, wait = LAYOVER[this.patternMode[this.tripPattern[trip]!]!]!
-        if (d.start[i]! * 60 - wait > t || d.end[i]! * 60 + wait < t) continue
-        const key = makeKey(this.pack, trip, day - back)
+        if (d.from[i]! > t || d.until[i]! <= t) continue
+        const trip = d.trip[i]!, key = makeKey(this.pack, trip, day - back)
         seen.add(key)
         if (!this.active.has(key)) this.active.set(key, this.vehicle(trip, day - back))
       }
@@ -239,7 +276,14 @@ export class Fleet {
           d += l; pts.push([px[k]!, py[k]!, d])
           if (d >= need) return pts
         }
-        if (!this.joins(v, dir > 0 ? hop : hop - 1)) return pts
+        if (!this.joins(v, dir > 0 ? hop : hop - 1)) {
+          const tail = (dir > 0 ? this.pathAfter : this.pathBefore)[path]!
+          if (tail >= 0) for (let j = this.pathStart[tail]!; j < this.pathStart[tail + 1]! && d < need; j++) {
+            const p = pts[pts.length - 1]!, l = Math.hypot(px[j]! - p[0], py[j]! - p[1]) * scale
+            if (l >= 0.01) { d += l; pts.push([px[j]!, py[j]!, d]) }
+          }
+          return pts
+        }
         hop += dir
         const next = this.patternPath[v.first + hop]!
         k = dir > 0 ? this.pathStart[next]! : this.pathStart[next + 1]! - 1

@@ -24,6 +24,7 @@ timetable() {
   get gtfs.zip "https://data.opentransportdata.swiss/dataset/timetable-$year-gtfs2020/permalink"
   unzip -qo "$src/gtfs.zip" -d "$src/gtfs"
   "$python" "$here/timetable.py" "$src/gtfs" "$work"
+  "$python" "$here/platforms.py" "$work" "$src/edges.csv" "$src/sectors.csv" "$src/codes.csv"
 }
 
 network() {
@@ -37,20 +38,23 @@ network() {
   wait $filter
 }
 
-formations() {
+open_sbb() {
   local sbb=https://data.sbb.ch/api/explore/v2.1/catalog/datasets
   # rows of the coming timetable carry no period yet
   get formations.csv "$sbb/jahresformation/exports/csv?where=beginnfahrplanperiode%20is%20null&delimiter=%3B"
+  get edges.csv "$sbb/21196_behig-haltekantepunkt/exports/csv?delimiter=%3B&select=bps_abk,kundengleisnr,haltekante_fid,e,n"
+  get sectors.csv "$sbb/sektortafel/exports/csv?delimiter=%3B&select=bpuic,kundengleisnummer,sektor_vorderseite,sektor_ruckseiter,geopos"
   get codes.csv "$sbb/dienststellen-gemass-opentransportdataswiss/exports/csv?delimiter=%3B&where=abbreviation%20is%20not%20null&select=number,abbreviation,designationofficial"
 }
 
 compile() { g++ -O2 -std=c++17 -o "$work/matcher" "$here/matcher.cpp" -lz -lpthread; }
 
+open_sbb
 jobs=()
-for step in timetable network formations compile; do $step & jobs+=($!); done
+for step in timetable network compile; do $step & jobs+=($!); done
 for job in "${jobs[@]}"; do wait "$job"; done
 
-(cd "$work" && ./matcher network.osm.pbf stops.tsv patterns.tsv matched)
+(cd "$work" && ./matcher network.osm.pbf stops.tsv patterns.tsv matched places.tsv)
 "$python" "$here/pack.py" "$work" "$work/out" "$src/formations.csv" "$src/codes.csv"
 "$python" "$here/validate.py" "$work" "$work/out" "$data"
 mkdir -p "$data"

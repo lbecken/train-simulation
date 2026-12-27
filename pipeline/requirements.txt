@@ -1,4 +1,5 @@
 duckdb==2.0.1
 numpy==2.5.5
 osmium==4.4.0
+pyproj==3.8.0
 pytest==9.2.0

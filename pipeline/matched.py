@@ -24,6 +24,19 @@ def load_paths(work):
     return head, np.concatenate(xy), np.concatenate(frac)
 
 
+def load_tails(work, paths):
+    """-> the track beyond stopping points, and for every path the tail before its start and after its end"""
+    raw = np.fromfile(f"{work}/matched.tails", dtype=np.int32)
+    tails, at = [], 1
+    for _ in range(raw[0]):
+        k = int(raw[at])
+        tails.append(raw[at + 1:at + 1 + 2 * k].reshape(-1, 2))
+        at += 1 + 2 * k
+    ends = raw[at:].reshape(-1, 2)
+    assert len(ends) == paths
+    return tails, ends
+
+
 def report(work):
     con = connect(work, read_only=True)
     head, xy, _ = load_paths(work)

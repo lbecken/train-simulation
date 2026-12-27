@@ -1,9 +1,11 @@
 // Places public transport services on the real network from OpenStreetMap.
 //
-// usage: matcher network.osm.pbf stops.tsv patterns.tsv out_prefix
+// usage: matcher network.osm.pbf stops.tsv patterns.tsv out_prefix [places.tsv]
 //   stops.tsv     lon lat uic platform              (one stop per line, tab separated)
 //   patterns.tsv  mode stop,stop,stop               (modes: see enum Mode)
+//   places.tsv    exact stopping places of trains, "lon lat" per track (see platforms.py)
 //   out_prefix.paths     unique paths with a time fraction per vertex
+//   out_prefix.tails     track beyond the first and last point of each path, where trains reach past them
 //   out_prefix.patterns  path number for every hop of every pattern (-1: outside the map)
 //
 // Each pattern is matched as a whole: every stop has several candidate positions and travel
@@ -166,25 +168,51 @@ static const ModeCfg CFG[MODES] = {
     /*CABLE*/ {WATER, {0, 0, 0, 0}, 0, 10, 9, 1, 5, 20, .5f, 9, {0, 0, 0, 0, 0, 0}}};
 static Graph G[NETS];
 
-struct Stop { P p; bool exact; };
+struct Stop { P p; std::vector<P> at; };  // at: known positions on the right track
 static std::vector<Stop> stops;
 
 static std::vector<Cand> candidates(int mode, const Stop& s) {
   const auto& c = CFG[mode]; std::vector<Cand> out; if (!c.k) return out; const Graph& g = G[c.net];
-  bool ex = s.exact && (mode == TRAIN);
+  bool ex = !s.at.empty() && mode == TRAIN; const std::vector<P> usual{s.p};
   for (float R : c.rad) {
-    if (ex) R = 3; std::unordered_map<uint32_t, Cand> best; int q = std::ceil(R / Graph::CELL), cx = std::floor(s.p.x / Graph::CELL), cy = std::floor(s.p.y / Graph::CELL);
+    if (ex) R = 3; std::unordered_map<uint32_t, Cand> best; for (P o : ex ? s.at : usual) { int q = std::ceil(R / Graph::CELL), cx = std::floor(o.x / Graph::CELL), cy = std::floor(o.y / Graph::CELL);
     for (int x = cx - q; x <= cx + q; x++) for (int y = cy - q; y <= cy + q; y++) { auto it = g.grid.find(Graph::key(x, y)); if (it == g.grid.end()) continue;
       for (auto [e, k] : it->second) { const Edge& E = g.E[e]; if (c.cls[E.cls] == 0) continue; if (mode == TRAIN && !ex && E.mf >= 5) continue;
         const P *p = &g.pts[E.g0], a = p[k], b = p[k + 1]; double dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy; if (L2 == 0) continue;
-        double t = std::clamp(((s.p.x - a.x) * dx + (s.p.y - a.y) * dy) / L2, 0., 1.), d = std::hypot(a.x + t * dx - s.p.x, a.y + t * dy - s.p.y); if (d > R) continue;
+        double t = std::clamp(((o.x - a.x) * dx + (o.y - a.y) * dy) / L2, 0., 1.), d = std::hypot(a.x + t * dx - o.x, a.y + t * dy - o.y); if (d > R) continue;
         float sc = d * (mode == BOAT ? .3f : .6f) * (std::min(E.mf, E.mr) > 2 ? 3 : 1);
         auto f = best.find(e); if (f != best.end() && f->second.snap <= sc) continue;
-        double o = 0; for (uint32_t i = 0; i < k; i++) o += dist(p[i], p[i + 1]); best[e] = {e, float(o + t * std::sqrt(L2)), sc}; } }
+        double w = 0; for (uint32_t i = 0; i < k; i++) w += dist(p[i], p[i + 1]); best[e] = {e, float(w + t * std::sqrt(L2)), sc}; } } }
     if (!best.empty()) { for (auto& b : best) out.push_back(b.second); break; }
     if (ex) ex = false;
   }
   std::sort(out.begin(), out.end(), [](const Cand& a, const Cand& b) { return a.snap != b.snap ? a.snap < b.snap : a.e < b.e; }); if ((int)out.size() > c.k) out.resize(c.k); return out;
+}
+
+static P point(const Graph& g, const Cand& c, double* heading = nullptr) {
+  const Edge& e = g.E[c.e]; const P* p = &g.pts[e.g0]; float o = c.off;
+  for (uint32_t i = 0;; i++) { float l = dist(p[i], p[i + 1]); if (o <= l || i + 2 == e.gn) { float f = l > 0 ? std::min(1.f, o / l) : 0; if (heading) *heading = std::atan2(p[i + 1].y - p[i].y, p[i + 1].x - p[i].x); return {p[i].x + f * (p[i + 1].x - p[i].x), p[i].y + f * (p[i + 1].y - p[i].y)}; } o -= l; }
+}
+
+// Where the platform is not known, opposing trains still stand on different tracks: each keeps left.
+static std::vector<float> left_side(int mode, const Stop& s, const std::vector<Cand>& c) {
+  std::vector<float> out(c.size() * 2, 0); if (mode != TRAIN || !s.at.empty()) return out; const Graph& g = G[RAIL];
+  for (size_t i = 0; i < c.size(); i++) { double h; P a = point(g, c[i], &h); for (size_t k = 0; k < c.size(); k++) { double j; P b = point(g, c[k], &j); if (std::fabs(std::remainder(h - j, M_PI)) > .15) continue;
+      double side = -(b.x - a.x) * std::sin(h) + (b.y - a.y) * std::cos(h), along = (b.x - a.x) * std::cos(h) + (b.y - a.y) * std::sin(h); if (std::fabs(along) > 40) continue; if (side > 2.3 && side < 14) out[2 * i] = 25; if (side < -2.3 && side > -14) out[2 * i + 1] = 25; } }
+  return out;
+}
+
+// The track ahead of a stopping point, following the straightest line, up to a length or the end of track.
+static std::vector<P> tail(const Graph& g, int mode, const Cand& c, int dir, double need) {
+  std::vector<P> out{point(g, c)}; uint32_t d = 2 * c.e + dir; double from = dir ? g.E[c.e].len - c.off : c.off, have = 0;
+  for (int hops = 0; hops < 60; hops++) {
+    const Edge& e = g.E[d >> 1]; std::vector<P> q(&g.pts[e.g0], &g.pts[e.g0] + e.gn); if (d & 1) std::reverse(q.begin(), q.end()); double w = 0;
+    for (size_t i = 1; i < q.size(); i++) { double l = dist(q[i - 1], q[i]); w += l; if (w <= from + .05) continue; have += dist(out.back(), q[i]); out.push_back(q[i]); if (have >= need) return out; }
+    from = -1; uint32_t n = (d & 1) ? e.a : e.b, next = UINT32_MAX; float best = CFG[mode].maxturn;
+    for (uint32_t i = g.head[n]; i < g.head[n + 1]; i++) { uint32_t o = g.adj[i]; if ((o ^ d) == 1 || CFG[mode].cls[g.E[o >> 1].cls] == 0) continue; float turn = std::fabs(std::remainder(g.hb[o] - g.he[d], float(2 * M_PI))) + (g.E[o >> 1].mf > 2 ? .05f : 0); if (turn < best) { best = turn; next = o; } }
+    if (next == UINT32_MAX) break; d = next;
+  }
+  return out;
 }
 
 struct Search {
@@ -236,27 +264,29 @@ static void finish(Path& o, std::vector<P> p, std::vector<float> v) {
 }
 
 int main(int argc, char** argv) {
-  if (argc < 5) { std::cerr << "usage: matcher network.pbf stops.tsv patterns.tsv out_prefix\n"; return 2; }
+  if (argc < 5) { std::cerr << "usage: matcher network.pbf stops.tsv patterns.tsv out_prefix [places.tsv]\n"; return 2; }
   auto T0 = std::chrono::steady_clock::now(); auto log = [&](const std::string& s) { std::cerr << "[" << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - T0).count() / 1000. << "s] " << s << std::endl; };
   { using I = osmium::index::map::SparseMemArray<osmium::unsigned_object_id_type, osmium::Location>; I ix; osmium::handler::NodeLocationsForWays<I> lh{ix}; lh.ignore_errors(); Reader h; osmium::io::Reader rd{argv[1], osmium::osm_entity_bits::node | osmium::osm_entity_bits::way}; osmium::apply(rd, lh, h); rd.close(); }
   log("read map: rail " + std::to_string(raw[RAIL].size()) + ", road " + std::to_string(raw[ROAD].size()) + ", water " + std::to_string(raw[WATER].size()) + " ways, " + std::to_string(platforms.size()) + " platforms");
   { std::vector<std::thread> t; for (int i = 0; i < NETS; i++) t.emplace_back([i] { build(G[i], raw[i]); }); for (auto& x : t) x.join(); } keep_left(G[RAIL]); log("graphs built");
-  { std::ifstream f(argv[2]); std::string l; while (std::getline(f, l)) { std::vector<std::string> c; std::stringstream s(l); std::string x; while (std::getline(s, x, '\t')) c.push_back(x); c.resize(4); Stop st{{std::stod(c[0]) * KX, std::stod(c[1]) * KY}, false}; std::string pl = c[3]; auto it = platforms.find(c[2] + "|" + pl); if (it == platforms.end()) { while (!pl.empty() && !std::isdigit((unsigned char)pl.back())) pl.pop_back(); it = platforms.find(c[2] + "|" + pl); } if (!c[2].empty() && it != platforms.end() && dist(it->second, st.p) < 600) { st.p = it->second; st.exact = true; } stops.push_back(st); } }
+  { std::ifstream f(argv[2]), places(argc > 5 ? argv[5] : ""); std::string l, at; while (at.clear(), std::getline(f, l)) { std::vector<std::string> c; std::stringstream s(l); std::string x; while (std::getline(s, x, '\t')) c.push_back(x); c.resize(4); Stop st{{std::stod(c[0]) * KX, std::stod(c[1]) * KY}, {}}; std::string pl = c[3];
+      if (std::getline(places, at)) { std::stringstream z(at); double lon, lat; while (z >> lon >> lat) { P p{lon * KX, lat * KY}; if (dist(p, st.p) < 1500) st.at.push_back(p); } if (!st.at.empty()) { st.p = st.at[0]; stops.push_back(st); continue; } }
+      auto it = platforms.find(c[2] + "|" + pl); if (it == platforms.end()) { while (!pl.empty() && !std::isdigit((unsigned char)pl.back())) pl.pop_back(); it = platforms.find(c[2] + "|" + pl); } if (!c[2].empty() && it != platforms.end() && dist(it->second, st.p) < 600) { st.p = it->second; st.at = {st.p}; } else if (at == "?") st.at = {st.p}; stops.push_back(st); } }
   struct Pat { int mode; std::vector<int> s; }; std::vector<Pat> pats; { std::ifstream f(argv[3]); std::string l; while (std::getline(f, l)) { Pat p; size_t t = l.find('\t'); p.mode = std::stoi(l.substr(0, t)); std::stringstream s(l.substr(t + 1)); std::string x; while (std::getline(s, x, ',')) p.s.push_back(std::stoi(x)); pats.push_back(p); } }
   unsigned NT = std::max(1u, std::thread::hardware_concurrency()); auto par = [&](size_t n, std::function<void(size_t, Search&)> fn) { std::atomic<size_t> i{0}; std::vector<std::thread> t; for (unsigned k = 0; k < NT; k++) t.emplace_back([&] { Search s; for (size_t j; (j = i++) < n;) fn(j, s); }); for (auto& x : t) x.join(); };
   std::map<std::pair<int, int>, int> ci; std::vector<std::pair<int, int>> ck; auto cid = [&](int m, int s) { auto r = ci.emplace(std::make_pair(m, s), ck.size()); if (r.second) ck.push_back({m, s}); return r.first->second; };
   std::map<std::pair<int, int>, int> hi; std::vector<std::pair<int, int>> hk; std::vector<std::vector<int>> ph(pats.size());
   for (size_t i = 0; i < pats.size(); i++) for (size_t k = 0; k + 1 < pats[i].s.size(); k++) { auto key = std::make_pair(cid(pats[i].mode, pats[i].s[k]), cid(pats[i].mode, pats[i].s[k + 1])); auto r = hi.emplace(key, hk.size()); if (r.second) hk.push_back(key); ph[i].push_back(r.first->second); }
-  std::vector<std::vector<Cand>> C(ck.size()); par(ck.size(), [&](size_t i, Search&) { C[i] = candidates(ck[i].first, stops[ck[i].second]); }); log("stops " + std::to_string(ck.size()) + ", hops " + std::to_string(hk.size()));
+  std::vector<std::vector<Cand>> C(ck.size()); std::vector<std::vector<float>> side(ck.size()); par(ck.size(), [&](size_t i, Search&) { C[i] = candidates(ck[i].first, stops[ck[i].second]); side[i] = left_side(ck[i].first, stops[ck[i].second], C[i]); }); log("stops " + std::to_string(ck.size()) + ", hops " + std::to_string(hk.size()));
   std::vector<std::vector<float>> M(hk.size());
   par(hk.size(), [&](size_t i, Search& s) { auto &A = C[hk[i].first], &B = C[hk[i].second]; if (A.empty() || B.empty() || hk[i].first == hk[i].second) return; M[i].assign(A.size() * 2 * B.size() * 2, INFINITY); std::vector<float> c; float top = INFINITY, rev = CFG[ck[hk[i].first].first].reverse; for (size_t a = 0; a < A.size() * 2; a++) { s.run(ck[hk[i].first].first, A[a / 2], a & 1, B, c, -1, nullptr, top + 2 * rev + 60); top = std::min(top, *std::min_element(c.begin(), c.end())); std::copy(c.begin(), c.end(), M[i].begin() + a * B.size() * 2); } }); log("costs computed");
   // choose one consistent chain per pattern
   std::vector<std::vector<int64_t>> pick(pats.size());
   par(pats.size(), [&](size_t i, Search&) { auto& h = ph[i]; auto& c = CFG[pats[i].mode]; pick[i].assign(h.size(), -1); size_t k = 0;
     while (k < h.size()) { if (M[h[k]].empty() || *std::min_element(M[h[k]].begin(), M[h[k]].end()) == INFINITY) { k++; continue; }
-      size_t e = k; std::vector<std::vector<float>> D; std::vector<std::vector<int>> B; auto& A0 = C[hk[h[k]].first]; std::vector<float> d(A0.size() * 2); for (size_t a = 0; a < d.size(); a++) d[a] = A0[a / 2].snap;
+      size_t e = k; std::vector<std::vector<float>> D; std::vector<std::vector<int>> B; auto& A0 = C[hk[h[k]].first]; std::vector<float> d(A0.size() * 2); for (size_t a = 0; a < d.size(); a++) d[a] = A0[a / 2].snap + side[hk[h[k]].first][a];
       std::vector<std::vector<int>> dep; for (; e < h.size() && !M[h[e]].empty(); e++) { auto& Bc = C[hk[h[e]].second]; size_t na = d.size(), nb = Bc.size() * 2; std::vector<float> s(na); std::vector<int> ds(na); for (size_t a = 0; a < na; a++) { float r = d[a ^ 1] + (e == k ? 0 : c.reverse); s[a] = d[a]; ds[a] = a; if (r < s[a]) { s[a] = r; ds[a] = a ^ 1; } }
-        std::vector<float> nd(nb, INFINITY); std::vector<int> bk(nb, -1); for (size_t a = 0; a < na; a++) for (size_t b = 0; b < nb; b++) { float v = s[a] + M[h[e]][a * nb + b] + Bc[b / 2].snap; if (v < nd[b]) { nd[b] = v; bk[b] = a; } } if (*std::min_element(nd.begin(), nd.end()) == INFINITY) break; B.push_back(bk); dep.push_back(ds); d = nd; }
+        std::vector<float> nd(nb, INFINITY); std::vector<int> bk(nb, -1); for (size_t a = 0; a < na; a++) for (size_t b = 0; b < nb; b++) { float v = s[a] + M[h[e]][a * nb + b] + Bc[b / 2].snap + side[hk[h[e]].second][b]; if (v < nd[b]) { nd[b] = v; bk[b] = a; } } if (*std::min_element(nd.begin(), nd.end()) == INFINITY) break; B.push_back(bk); dep.push_back(ds); d = nd; }
       if (e == k) { k++; continue; } int b = std::min_element(d.begin(), d.end()) - d.begin(); for (size_t j = e; j-- > k;) { int a = B[j - k][b]; pick[i][j] = int64_t(a) * C[hk[h[j]].second].size() * 2 + b; b = dep[j - k][a]; } k = e; } });
   std::map<std::pair<int, int64_t>, int> ui; std::vector<std::pair<int, int64_t>> uk; for (size_t i = 0; i < pats.size(); i++) for (size_t k = 0; k < ph[i].size(); k++) { auto r = ui.emplace(std::make_pair(ph[i][k], pick[i][k]), uk.size()); if (r.second) uk.push_back(r.first->first); } log("chains chosen, unique paths " + std::to_string(uk.size()));
   std::vector<Path> out(uk.size()); std::atomic<int> none{0}; std::vector<std::vector<std::atomic<uint8_t>>> used; for (auto& g : G) used.emplace_back(g.E.size());
@@ -268,6 +298,11 @@ int main(int argc, char** argv) {
     finish(o, p, v); });
   size_t verts = 0; { std::ofstream f(std::string(argv[4]) + ".paths", std::ios::binary); uint32_t n = out.size(); f.write((char*)&n, 4); for (auto& o : out) { uint32_t k = o.p.size(); verts += k; f.write((char*)&o.mode, 1); f.write((char*)&o.straight, 1); uint16_t z = 0; f.write((char*)&z, 2); f.write((char*)&o.len, 4); f.write((char*)&o.tmin, 4); f.write((char*)&k, 4); for (auto& q : o.p) { int32_t c[2] = {int32_t(std::lround(q.x / KX * 1e6)), int32_t(std::lround(q.y / KY * 1e6))}; f.write((char*)c, 8); } f.write((char*)o.f.data(), 2 * k); } }
   { std::ofstream f(std::string(argv[4]) + ".patterns", std::ios::binary); for (size_t i = 0; i < pats.size(); i++) for (size_t k = 0; k < ph[i].size(); k++) { int32_t u = ui[{ph[i][k], pick[i][k]}]; if (out[u].mode == 255) u = -1; f.write((char*)&u, 4); } }
+  { std::ofstream f(std::string(argv[4]) + ".tails", std::ios::binary); std::map<std::tuple<int, int, int>, int> id; std::vector<std::vector<P>> all; std::vector<int32_t> ends;
+    auto get = [&](int stop, int cand, int dir) { auto r = id.emplace(std::make_tuple(stop, cand, dir), all.size()); if (r.second) { int m = ck[stop].first; all.push_back(tail(G[CFG[m].net], m, C[stop][cand], dir, m == TRAIN ? 215 : 45)); } return r.first->second; };
+    for (size_t i = 0; i < uk.size(); i++) { auto [h, pk] = uk[i]; int m = ck[hk[h].first].first; if (pk < 0 || out[i].mode == 255 || out[i].straight || (m != TRAIN && m != TRAM && m != FUNI)) { ends.push_back(-1); ends.push_back(-1); continue; }
+      int nb = C[hk[h].second].size() * 2, a = pk / nb, b = pk % nb; ends.push_back(get(hk[h].first, a / 2, (a & 1) ^ 1)); ends.push_back(get(hk[h].second, b / 2, b & 1)); }
+    uint32_t n = all.size(), total = 0; f.write((char*)&n, 4); for (auto& t : all) { uint32_t k = t.size(); total += k; f.write((char*)&k, 4); for (auto& q : t) { int32_t c[2] = {int32_t(std::lround(q.x / KX * 1e6)), int32_t(std::lround(q.y / KY * 1e6))}; f.write((char*)c, 8); } } f.write((char*)ends.data(), 4 * ends.size()); log("tails " + std::to_string(n) + ", vertices " + std::to_string(total)); }
   // the lines actually used by trains, trams, boats and funiculars, for drawing the network
   { std::ofstream f(std::string(argv[4]) + ".lines", std::ios::binary); for (int n : {RAIL, WATER}) for (size_t i = 0; i < G[n].E.size(); i++) { if (!used[n][i]) continue; const Edge& e = G[n].E[i]; const P* p = &G[n].pts[e.g0]; std::vector<uint8_t> keep(e.gn, 0); keep[0] = keep[e.gn - 1] = 1; std::vector<std::pair<int, int>> st{{0, int(e.gn) - 1}};
       while (!st.empty()) { auto [a, b] = st.back(); st.pop_back(); double w = 1.5, dx = p[b].x - p[a].x, dy = p[b].y - p[a].y, L = std::max(1e-6, std::hypot(dx, dy)); int wi = -1; for (int k = a + 1; k < b; k++) { double q = std::fabs((p[k].x - p[a].x) * dy - (p[k].y - p[a].y) * dx) / L; if (q > w) { w = q; wi = k; } } if (wi > 0) { keep[wi] = 1; st.push_back({a, wi}); st.push_back({wi, b}); } }
