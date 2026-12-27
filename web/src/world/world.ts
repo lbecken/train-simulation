@@ -62,6 +62,7 @@ export class World {
   private flight: { from: THREE.Vector3; to: THREE.Vector3; offset0: THREE.Vector3; offset1: THREE.Vector3; begin: number; time: number } | null = null
   private running = true
   private followed: { key: number; at: THREE.Vector3 } | null = null
+  private called: Hit | null | undefined = null
   private jump = false
   private lift = 0
   private touch = matchMedia('(pointer: coarse)').matches
@@ -272,8 +273,12 @@ export class World {
   }
 
   private label(here: Place) {
+    // the stop that the selected vehicle comes to next is always named, also if no train calls there
+    const next = s.nextCall.value, known = next && this.stations.find((h) => h.name === next.name)
     const near = this.distance() > 16000 ? [] : this.stations.map((hit) => ({ hit, away: Math.hypot((xToLon(hit.x) - here.lon) * KX, (yToLat(hit.y) - here.lat) * KY) })).filter((x) => x.away < Math.max(2500, this.distance() * 2.5) && x.hit.visits > 0)
       .sort((a, b) => b.hit.visits / (300 + b.away) - a.hit.visits / (300 + a.away)).slice(0, this.names.length)
+    if (next && !near.some((x) => x.hit === known)) { near.unshift({ hit: known ?? next, away: 0 }); near.length = Math.min(near.length, this.names.length) }
+    this.called = known ?? next
     const fresh = near.filter((x) => !this.names.some((n) => n.hit === x.hit)), free = this.names.filter((n) => !near.some((x) => x.hit === n.hit))
     for (const n of free) { n.hit = null; n.element.hidden = true }
     if (!fresh.length) return
@@ -402,8 +407,10 @@ export class World {
       e.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`
       if (wide) taken.push([x, x + wide, y])
     }
-    // busy stations first: a label that would cover one of theirs is left out
-    for (const n of this.names.filter((x) => x.hit).sort((a, b) => b.hit!.visits - a.hit!.visits)) put(n.element, n.at, n.element.textContent!.length * 7.2 + 18)
+    // the next stop and busy stations first: a label that would cover one of theirs is left out
+    const rank = (h: Hit) => (h === this.called ? Infinity : h.visits)
+    for (const n of this.names) n.element.classList.toggle('next', !!n.hit && n.hit === this.called)
+    for (const n of this.names.filter((x) => x.hit).sort((a, b) => (rank(b.hit!) > rank(a.hit!) ? 1 : -1))) put(n.element, n.at, n.element.textContent!.length * 7.2 + 18)
     if (tag.element) { if (chosen) put(tag.element, chosen.clone().add(new THREE.Vector3(0, 0, 5))); else tag.element.hidden = true }
   }
   private ahead(at: THREE.Vector3) { return at.clone().sub(this.camera.position).dot(this.camera.getWorldDirection(new THREE.Vector3())) > 1 }

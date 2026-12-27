@@ -48,7 +48,7 @@ export async function loadBuses() {
   s.busState.value = 'loading'
   try {
     const bus = await ask('load', 1, new URL(BASE, location.href).href)
-    if (bus) addHalts(bus.stations, stations)
+    if (bus) addHalts(bus.stations)
     s.busState.value = 'ready'
   } catch (error) { console.error(error); s.busState.value = 'none' }
 }

@@ -68,6 +68,9 @@ export function ownLayers(dark: boolean): { below: LayerSpecification[]; above: 
   const ink = dark ? INK.dark : INK.light, font = ['Frutiger Neue Regular'], bold = ['Frutiger Neue Condensed Bold']
   const kind = (k: number) => ['==', ['get', 'kind'], k] as unknown as ExpressionSpecification
   const width = (a: number, b: number, c: number) => ['interpolate', ['exponential', 1.6], ['zoom'], 7, a, 12, b, 18, c] as unknown as ExpressionSpecification
+  // the dot and the name of a stop give way to the ones drawn for the selected service
+  const unless = (state: string) => ['case', ['boolean', ['feature-state', state], false], 0, 1] as unknown as ExpressionSpecification
+  const give = { 'circle-opacity': unless('called'), 'circle-stroke-opacity': unless('called') }
   return {
     below: [
       { id: 'abroad', type: 'fill', source: 'abroad', paint: { 'fill-color': ink.field, 'fill-opacity': ['interpolate', ['linear'], ['zoom'], 8, 0.72, 12, 0.35] } },
@@ -77,14 +80,20 @@ export function ownLayers(dark: boolean): { below: LayerSpecification[]; above: 
       { id: 'line-rail', type: 'line', source: 'network', filter: kind(LINE), layout: { 'line-join': 'round' }, paint: { 'line-color': ink.rail, 'line-width': width(0.8, 1.3, 3), 'line-opacity': ['interpolate', ['linear'], ['zoom'], 6, 0.6, 10, 0.85] } },
       { id: 'route-edge', type: 'line', source: 'route', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': dark ? '#0d1216' : '#ffffff', 'line-width': width(5, 7, 11) } },
       { id: 'route', type: 'line', source: 'route', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': ['get', 'colour'], 'line-width': width(2.4, 3.6, 6) } },
-      { id: 'halt-dot', type: 'circle', source: 'halts', minzoom: 13.5, paint: { 'circle-radius': 2.6, 'circle-color': ink.station, 'circle-stroke-color': ink.quiet, 'circle-stroke-width': 1.2 } },
-      { id: 'station-dot', type: 'circle', source: 'stations', filter: ['>=', ['get', 'visits'], busy([1000, 7, 700, 7.4, 500, 8.4, 380, 9, 170, 10.3, 0])], paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, 1.8, 10, 2.8, 14, 4.5], 'circle-color': ink.station, 'circle-stroke-color': ink.label, 'circle-stroke-width': 1.3 } },
+      { id: 'halt-dot', type: 'circle', source: 'halts', minzoom: 13.5, paint: { 'circle-radius': 2.6, 'circle-color': ink.station, 'circle-stroke-color': ink.quiet, 'circle-stroke-width': 1.2, ...give } },
+      { id: 'station-dot', type: 'circle', source: 'stations', filter: ['>=', ['get', 'visits'], busy([1000, 7, 700, 7.4, 500, 8.4, 380, 9, 170, 10.3, 0])], paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, 1.8, 10, 2.8, 14, 4.5], 'circle-color': ink.station, 'circle-stroke-color': ink.label, 'circle-stroke-width': 1.3, ...give } },
+      { id: 'call-dot', type: 'circle', source: 'calls', filter: ['>=', ['zoom'], ['get', 'from']], paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 7, 1.9, 12, 2.7, 16, 4.6], 'circle-color': ink.station, 'circle-stroke-color': ['get', 'colour'], 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 7, 1, 16, 2] } },
+      { id: 'next-dot', type: 'circle', source: 'next', paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 7, 3.4, 12, 4.4, 16, 6.4], 'circle-color': ink.station, 'circle-stroke-color': ink.label, 'circle-stroke-width': 2 } },
     ],
     above: [
-      { id: 'halt-name', type: 'symbol', source: 'halts', minzoom: 14.6, layout: { 'text-field': ['get', 'name'], 'text-font': font, 'text-size': 11, 'text-offset': [0, 0.9], 'text-anchor': 'top', 'symbol-sort-key': ['-', 0, ['get', 'visits']], 'text-padding': 6 }, paint: { 'text-color': ink.quiet, 'text-halo-color': ink.halo, 'text-halo-width': 1.4 } },
+      { id: 'halt-name', type: 'symbol', source: 'halts', minzoom: 14.6, layout: { 'text-field': ['get', 'name'], 'text-font': font, 'text-size': 11, 'text-offset': [0, 0.9], 'text-anchor': 'top', 'symbol-sort-key': ['-', 0, ['get', 'visits']], 'text-padding': 6 }, paint: { 'text-color': ink.quiet, 'text-halo-color': ink.halo, 'text-halo-width': 1.4, 'text-opacity': unless('named') } },
       { id: 'station-name', type: 'symbol', source: 'stations', filter: ['>=', ['get', 'visits'], busy([1500, 7, 700, 7.4, 500, 8.4, 380, 9, 200, 10, 90, 11, 0])],
         layout: { 'text-field': ['get', 'name'], 'text-font': bold, 'text-size': ['interpolate', ['linear'], ['zoom'], 6, ['interpolate', ['linear'], ['get', 'visits'], 500, 11.5, 3000, 15.5], 12, ['interpolate', ['linear'], ['get', 'visits'], 50, 12.5, 3000, 19]], 'text-variable-anchor': ['bottom', 'top', 'left', 'right'], 'text-radial-offset': 0.75, 'text-justify': 'auto', 'symbol-sort-key': ['-', 0, ['get', 'visits']], 'text-padding': 5 },
-        paint: { 'text-color': ink.label, 'text-halo-color': ink.halo, 'text-halo-width': 1.7 } },
+        paint: { 'text-color': ink.label, 'text-halo-color': ink.halo, 'text-halo-width': 1.7, 'text-opacity': unless('named') } },
+      // beside the line, on the side that its direction leaves free, and never above, where the tag of the vehicle is
+      { id: 'next-name', type: 'symbol', source: 'next', layout: { 'text-field': ['get', 'name'], 'text-font': bold, 'text-size': ['interpolate', ['linear'], ['zoom'], 7, 13.5, 14, 15.5], 'text-allow-overlap': true, 'text-anchor': ['get', 'anchor'], 'text-justify': 'auto', 'text-max-width': 14,
+        'text-offset': ['match', ['get', 'anchor'], 'top', ['literal', [0, 0.75]], 'left', ['literal', [0.85, 0]], 'top-left', ['literal', [0.55, 0.5]], ['literal', [-0.55, 0.5]]] },
+        paint: { 'text-color': ink.label, 'text-halo-color': ink.halo, 'text-halo-width': 2 } },
     ],
   }
 }

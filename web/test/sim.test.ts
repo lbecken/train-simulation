@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
 import { beforeAll, describe, expect, test } from 'vitest'
+import { anchorOf, thin } from '../src/calls'
 import { Fleet, Group, keyDay, keyTrip, metresAt, Mode } from '../src/sim'
 
 const load = (name: string, pack: number) => {
@@ -20,6 +21,31 @@ beforeAll(() => {
   while (jan.getUTCDay() !== 2) jan.setUTCDate(jan.getUTCDate() + 1)
   tuesday = Math.round((jan.getTime() - start.getTime()) / 864e5)
 }, 60000)
+
+describe('stops of the selected line', () => {
+  test('every kind of vehicle stands exactly at the dot of its stop', () => {
+    const seen = new Set<number>()
+    let worst = 0
+    for (const f of [main, bus]) {
+      f.update(tuesday, 15 * HOUR)
+      let n = 0
+      for (const v of f.active.values()) {
+        if (n++ % 7 || keyDay(v.key) !== tuesday) continue
+        const { stops } = f.route(v.key)
+        for (const c of stops) { const at = f.locate(v, v.dep[c.index]! - 0.01); if (at) { seen.add(v.mode); worst = Math.max(worst, Math.hypot(at.x - c.x, at.y - c.y) * metresAt(c.y)) } }
+      }
+    }
+    expect([...seen].sort()).toEqual([Mode.Train, Mode.Tram, Mode.Bus, Mode.Boat, Mode.Funicular, Mode.Cable].sort())
+    expect(worst).toBeLessThan(1)
+  }, 30000)
+  test('dots keep their distance and names stay off the line', () => {
+    const from = thin([0, 1, 2, 3, 4].map((i) => ({ x: 0.5 + i * 1e-5, y: 0.5 })))
+    expect(from[0]).toBe(0); expect(from[4]).toBe(0)
+    expect(from[1]).toBeGreaterThan(from[2]! - 1)
+    expect(from[1]).toBe(12) // the first zoom at which 1e-5 of the world is at least 11 pixels
+    expect([0, Math.PI / 4, Math.PI / 2, -Math.PI / 4, Math.PI].map(anchorOf)).toEqual(['top', 'top-right', 'left', 'top-left', 'top'])
+  })
+})
 
 describe('national picture', () => {
   test('no train is faster than trains in Switzerland are, and none leaves before it arrives', () => {

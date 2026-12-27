@@ -47,6 +47,30 @@ async function journey() {
     const total = steps.reduce((n, x) => n + x[0], 0), worst = Math.max(...steps.map(([d, s]) => d / Math.max(s, 0.5)))
     check(`movement at ${speed}× stays within a real train's speed`, steps.length > 5 && total > 1 && worst < most, `${(worst / metre * 3.6).toFixed(0)} of at most 250 km/h, ${steps.length} frames`)
   }
+  // a metro: its stops must stay on the map once the buses are there, and the next one is named beside the line
+  await p.locator('.segments button', { hasText: '1×' }).first().click()
+  await p.waitForFunction(() => !/…/.test(document.querySelector('.list').textContent), null, { timeout: 40000 })
+  await p.locator('.search input').fill('lausanne flon')
+  await p.waitForSelector('.hits li')
+  await p.locator('.hits li', { hasText: /^Lausanne, Flon$/ }).first().click()
+  await p.waitForFunction(() => document.querySelector('h2')?.textContent === 'Lausanne, Flon')
+  await p.locator('.tabs button').last().click()
+  await p.locator('.board button').filter({ has: p.locator('.line', { hasText: /^m2$/i }) }).first().click()
+  await p.waitForSelector('.facts')
+  // time stands still while the names are compared
+  await p.locator('.timebar > button').first().click()
+  await p.waitForFunction(() => !window.flat.isMoving() && window.flat.queryRenderedFeatures({ layers: ['next-name'] })[0]?.properties.name === document.querySelector('.stops .next .to').textContent, null, { timeout: 15000 }).catch(() => {})
+  const metro = await p.evaluate(() => {
+    const m = window.flat, names = (layer) => [...new Set(m.queryRenderedFeatures({ layers: [layer] }).map((f) => f.properties.name))], next = names('next-name')
+    const free = m.queryRenderedFeatures({ layers: ['call-dot'] }).map((f) => ({ name: f.properties.name, ...m.project(f.geometry.coordinates) })).filter((d) => d.x > 330 && d.x < 900 && d.y > 60 && d.y < 700 && !next.includes(d.name))
+    return { next, dots: names('call-dot').length, halts: names('halt-dot'), panel: document.querySelector('.stops .next .to').textContent, free }
+  })
+  check('only the next stop is named on the line', metro.next.length === 1 && metro.next[0] === metro.panel && metro.dots >= 4, `${metro.next}, ${metro.dots} dots in view`)
+  check('tram and metro stops stay when the buses arrive', ['Lausanne, Bessières', 'Lausanne, Ours'].some((n) => metro.halts.includes(n)), `${metro.halts.length} stops in view`)
+  let told = 0
+  for (const d of metro.free) { await p.mouse.move(d.x, d.y); await p.waitForTimeout(150); if ((await p.locator('.hovertag').textContent()) === d.name) told++ }
+  // a vehicle standing on a dot may answer instead
+  check('a dot tells its name', metro.free.length > 2 && told >= metro.free.length * 0.6, `${told} of ${metro.free.length}`)
   await p.keyboard.press('Escape')
   check('no errors during the journey', !p.problems.length, p.problems.join(' | '))
 }
@@ -117,6 +141,7 @@ async function three() {
   await p.mouse.click(car[1], car[2])
   await p.waitForSelector('.facts', { timeout: 10000 }).catch(() => {})
   await p.waitForTimeout(4000)
+  check('the next stop is named in 3D', await p.evaluate(() => { const e = [...document.querySelectorAll('.place.next')]; return e.length === 1 && e[0].textContent === document.querySelector('.stops .next .to').textContent }), await p.evaluate(() => document.querySelector('.place.next')?.textContent))
   const follow = await p.evaluate(() => { const w = window.world, t = w.controls.target, at = w.followed?.at; return [at ? at.distanceTo(t) : -1, w.where().distance] })
   check('a click on a train opens it and the camera follows', (await p.locator('.facts').count()) === 1 && follow[0] >= 0 && follow[0] < 30 && follow[1] < 200, `${follow[0].toFixed(1)} m from the middle, seen from ${follow[1].toFixed(0)} m`)
   await p.locator('.search input').fill('landquart')

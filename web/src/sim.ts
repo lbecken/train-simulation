@@ -43,6 +43,8 @@ export interface VehicleInfo {
   x: number; y: number; visible: boolean
 }
 export interface Hit { pack: number; station: number; uic: number; name: string; x: number; y: number; visits: number }
+/** A stop of one service, at the place on the line where the vehicle stands. `index` counts its stops, `slope` is the direction of the line there. */
+export interface Call extends Hit { index: number; slope: number }
 export interface Spot { x: number; y: number; angle: number; hop: number; vertex: number; along: number; standing: boolean }
 
 /** A point on a path: the vertex number has a fraction for places between two vertices. */
@@ -401,9 +403,15 @@ export class Fleet {
     }
   }
 
-  /** The whole route as lines, split where part of it lies outside the map. */
+  /** The whole route as lines, split where part of it lies outside the map, and the stops on it. */
   route(key: number) {
-    const trip = keyTrip(key), p = this.tripPattern[trip]!, lines: [number, number][][] = []
+    const trip = keyTrip(key), p = this.tripPattern[trip]!, lines: [number, number][][] = [], stops: Call[] = [], first = this.patternStart[p]!, end = this.patternStart[p + 1]!
+    for (let i = first; i < end; i++) {
+      const station = this.stopStation[this.patternStop[i]!]!, out = this.patternPath[i]!, into = i > first ? this.patternPath[i - 1]! : -1, path = i < end - 1 && out >= 0 ? out : into
+      if (path < 0) continue
+      const a = this.pathStart[path]!, b = this.pathStart[path + 1]! - 1, k = path === out && i < end - 1 ? a : b, near = k === a ? Math.min(b, a + 2) : Math.max(a, b - 2)
+      stops.push({ ...this.hit(station), index: i - first, x: this.px[k]!, y: this.py[k]!, slope: Math.atan2(this.py[near]! - this.py[k]!, this.px[near]! - this.px[k]!) })
+    }
     let line: [number, number][] = []
     for (let i = this.patternStart[p]!; i < this.patternStart[p + 1]! - 1; i++) {
       const path = this.patternPath[i]!
@@ -411,7 +419,7 @@ export class Fleet {
       for (let k = this.pathStart[path]!; k < this.pathStart[path + 1]!; k++) line.push([xToLon(this.px[k]!), yToLat(this.py[k]!)])
     }
     if (line.length) lines.push(line)
-    return lines
+    return { lines, stops }
   }
 
   private calls() {

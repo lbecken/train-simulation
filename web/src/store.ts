@@ -1,6 +1,6 @@
-import { signal } from '@preact/signals'
+import { computed, signal } from '@preact/signals'
 import type { Clock } from './clock'
-import type { BoardRow, Hit, VehicleInfo } from './sim'
+import type { BoardRow, Call, Hit, VehicleInfo } from './sim'
 
 export type Theme = 'auto' | 'light' | 'dark'
 export type Tab = 'departures' | 'arrivals' | 'local'
@@ -20,6 +20,9 @@ export const tab = signal<Tab>('departures')
 export const board = signal<BoardRow[] | null>(null)
 export const vehicle = signal<VehicleInfo | null>(null)
 export const follow = signal(false)
+/** Stops of the selected vehicle, and the one it stands at or comes to next. */
+export const calls = signal<Call[]>([])
+export const nextCall = computed(() => { const v = vehicle.value; return (v && calls.value.find((c) => c.index === v.next)) ?? null })
 export const curve = signal<Int32Array | null>(null)
 export const theme = signal<Theme>((typeof localStorage === 'undefined' ? null : (localStorage.getItem('theme') as Theme)) ?? 'auto')
 export const dark = signal(false)

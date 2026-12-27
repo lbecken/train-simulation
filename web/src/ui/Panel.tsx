@@ -77,7 +77,7 @@ function Vehicle({ v }: { v: VehicleInfo }) {
       <p class="sub">{v.number ? `${t().service} ${v.number}, ` : ''}{t().from} {v.from}<br />{v.operator}</p>
       {v.visible ? <dl class="facts">
         <div><dt>{t().kmh}</dt><dd>{number(v.speed)}</dd></div>
-        <div><dt>{status} {next.name}{next.platform && `, ${t().track} ${next.platform}`}</dt><dd>{clockText(v.standing && !last ? next.dep : next.arr)}</dd></div>
+        <div><dt>{status} {next.name}{next.platform && (v.mode === 0 ? `, ${t().track} ${next.platform}` : `, ${next.platform}`)}</dt><dd>{clockText(v.standing && !last ? next.dep : next.arr)}</dd></div>
         {v.toNext > 0 && <div><dt>{t().toGo}</dt><dd>{number(v.toNext / 1000, 1)}</dd></div>}
       </dl> : <p class="notice">{t().offMap}</p>}
       <Formation v={v} />

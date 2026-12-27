@@ -3,10 +3,11 @@ import { Map as MapLibre, setWorkerUrl, type GeoJSONSource, type LayerSpecificat
 import 'maplibre-gl/dist/maplibre-gl.css'
 import mapWorker from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 import { effect } from '@preact/signals'
+import { anchorOf, thin } from './calls'
 import { ask } from './engine'
 import { VehicleLayer } from './layer'
 import { colourOf } from './palette'
-import { latToY, lonToX, metresAt, xToLon, yToLat, type Hit } from './sim'
+import { latToY, lonToX, metresAt, xToLon, yToLat, type Call, type Hit } from './sim'
 import { baseStyle, ownLayers } from './style'
 import { Stream } from './stream'
 import * as s from './store'
@@ -16,7 +17,7 @@ setWorkerUrl(new URL(mapWorker, location.href).href)
 const SWISS: [[number, number], [number, number]] = [[5.92, 45.8], [10.52, 47.82]]
 const DETAIL = 13.4
 const empty = { type: 'FeatureCollection' as const, features: [] }
-type Points = { type: 'FeatureCollection'; features: { type: 'Feature'; properties: { pack: number; station: number; uic: number; name: string; visits: number }; geometry: { type: 'Point'; coordinates: [number, number] } }[] }
+type Points = { type: 'FeatureCollection'; features: { type: 'Feature'; id: number; properties: { pack: number; station: number; uic: number; name: string; visits: number }; geometry: { type: 'Point'; coordinates: [number, number] } }[] }
 
 export let map: MapLibre
 const layer: VehicleLayer = new VehicleLayer(() => { layer.share = stream.share() })
@@ -36,27 +37,55 @@ export const showCountry = (animate = true) => map.fitBounds(SWISS, { animate, b
 export const zoomBy = (d: number) => map.easeTo({ zoom: map.getZoom() + d, duration: 250 })
 export const goTo = (p: { x: number; y: number }, zoom: number) => { gliding = true; map.flyTo({ center: [xToLon(p.x), yToLat(p.y)], zoom: Math.max(zoom, map.getZoom()), duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1400 }) }
 
-const points = (hits: Hit[]): Points => ({ type: 'FeatureCollection', features: hits.map((h) => ({ type: 'Feature', properties: { pack: h.pack, station: h.station, uic: h.uic, name: h.name, visits: h.visits }, geometry: { type: 'Point', coordinates: [xToLon(h.x), yToLat(h.y)] } })) })
+const points = (hits: Hit[]): Points => ({ type: 'FeatureCollection', features: hits.map((h) => ({ type: 'Feature', id: h.pack * 1e6 + h.station, properties: { pack: h.pack, station: h.station, uic: h.uic, name: h.name, visits: h.visits }, geometry: { type: 'Point', coordinates: [xToLon(h.x), yToLat(h.y)] } })) })
 
-/** Halts belong to the bus file. Stations that also have trains are already on the map. */
-export function addHalts(hits: Hit[], stations: Hit[]) {
-  const taken = new Set(stations.map((h) => h.name))
-  ;(map.getSource('halts') as GeoJSONSource).setData(points(hits.filter((h) => !taken.has(h.name))))
+/** Stops without trains. Those of trams, boats and cable cars come first, the ones of the bus file follow later. */
+let halts: Hit[] = []
+/** Where each name is on the map: source and feature. */
+const marks = new Map<string, { source: string; id: number }>()
+const mark = (source: string, hits: Hit[]) => { for (const h of hits) if (!marks.has(h.name)) marks.set(h.name, { source, id: h.pack * 1e6 + h.station }) }
+export function addHalts(hits: Hit[]) {
+  halts = [...halts, ...hits.filter((h) => !marks.has(h.name))]
+  mark('halts', halts)
+  ;(map.getSource('halts') as GeoJSONSource).setData(points(halts))
+  showCalls()
+}
+
+let called: string[] = [], named = ''
+const state = (name: string, key: string, on: boolean) => { const m = marks.get(name); if (m) map.setFeatureState(m, { [key]: on }) }
+const place = (c: Call) => ({ type: 'Point' as const, coordinates: [xToLon(c.x), yToLat(c.y)] })
+const facts = ({ pack, station, uic, name, visits }: Hit) => ({ pack, station, uic, name, visits })
+/** Dots on the line of the selected vehicle. */
+function showCalls() {
+  const stops = s.calls.value, from = thin(stops), colour = s.vehicle.value ? colourOf(s.vehicle.value.group, s.dark.value) : ''
+  ;(map.getSource('calls') as GeoJSONSource).setData({ type: 'FeatureCollection', features: stops.map((c, i) => ({ type: 'Feature', properties: { ...facts(c), colour, from: from[i] }, geometry: place(c) })) })
+  for (const n of called) state(n, 'called', false)
+  called = [...new Set(stops.map((c) => c.name))]
+  for (const n of called) state(n, 'called', true)
+}
+/** The stop it stands at or comes to next, the only one with a name. */
+function showNext(c: Call | null) {
+  ;(map.getSource('next') as GeoJSONSource).setData(c ? { type: 'Feature', properties: { ...facts(c), anchor: anchorOf(c.slope) }, geometry: place(c) } : empty)
+  if (named) state(named, 'named', false)
+  named = c?.name ?? ''
+  if (named) state(named, 'named', true)
 }
 
 export async function startMap(container: HTMLElement, base: string, stations: Hit[], trains: Uint8Array) {
   const [style, network, border] = await Promise.all([baseStyle(s.dark.value), ask('network', base), fetch(`${base}data/border.json`).then((r) => r.json() as Promise<[number, number][]>)])
   const own = ownLayers(s.dark.value)
   const railway = stations.filter((h) => trains[h.station]), others = stations.filter((h) => !trains[h.station])
+  halts = others; mark('stations', railway); mark('halts', others)
   map = new MapLibre({
     container, attributionControl: false, maxPitch: 65, minZoom: 5.5, maxZoom: 18.5, maxBounds: [[2.5, 43.8], [14, 49.6]], fadeDuration: 150, center: [8.22, 46.8], zoom: 7,
     style: {
       ...style,
-      sources: { ...style.sources, abroad: { type: 'geojson', tolerance: 0.2, data: { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[[-10, 35], [30, 35], [30, 60], [-10, 60], [-10, 35]], border] } } }, network: { type: 'geojson', data: network, tolerance: 0.3 }, route: { type: 'geojson', data: empty, tolerance: 0.2 }, stations: { type: 'geojson', data: points(railway) }, halts: { type: 'geojson', data: points(others) } },
+      sources: { ...style.sources, abroad: { type: 'geojson', tolerance: 0.2, data: { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[[-10, 35], [30, 35], [30, 60], [-10, 60], [-10, 35]], border] } } }, network: { type: 'geojson', data: network, tolerance: 0.3 }, route: { type: 'geojson', data: empty, tolerance: 0.2 }, calls: { type: 'geojson', data: empty }, next: { type: 'geojson', data: empty }, stations: { type: 'geojson', data: points(railway) }, halts: { type: 'geojson', data: points(others) } },
       layers: [...style.layers, ...own.below, ...own.above],
     },
   })
   await new Promise<void>((done) => map.once('style.load', () => done()))
+  ;(window as unknown as { flat: MapLibre }).flat = map
   map.setPadding(padding())
   showCountry(false)
   map.addLayer(layer, own.above[0]!.id)
@@ -77,14 +106,18 @@ export async function startMap(container: HTMLElement, base: string, stations: H
   effect(() => {
     const v = s.vehicle.value, key = v?.key ?? 0
     if (key === routeFor) return
+    const last = routeFor
     routeFor = key; stream.stale = true
     const source = map.getSource('route') as GeoJSONSource
-    if (!v) return void source.setData(empty)
-    void ask('route', key).then((lines) => {
+    if (last !== -1) s.calls.value = []
+    if (!v) { source.setData(empty); return showCalls() }
+    void ask('route', key).then(({ lines, stops }) => {
       if (routeFor !== key) return
+      s.calls.value = stops; showCalls()
       source.setData({ type: 'FeatureCollection', features: lines.map((coordinates) => ({ type: 'Feature', properties: { colour: colourOf(v.group, s.dark.value) }, geometry: { type: 'LineString', coordinates } })) })
     })
   })
+  effect(() => showNext(s.nextCall.value))
   requestAnimationFrame(tick)
 }
 
@@ -157,7 +190,7 @@ function nearest(px: number, py: number, reach: number) {
   return best < 0 ? null : { key: f.keys[best]!, distance: least }
 }
 
-const stationAt = (px: number, py: number): MapGeoJSONFeature | undefined => map.queryRenderedFeatures([[px - 5, py - 5], [px + 5, py + 5]], { layers: ['station-name', 'station-dot', 'halt-name', 'halt-dot'] })[0]
+const stationAt = (px: number, py: number): MapGeoJSONFeature | undefined => map.queryRenderedFeatures([[px - 5, py - 5], [px + 5, py + 5]], { layers: ['next-name', 'next-dot', 'call-dot', 'station-name', 'station-dot', 'halt-name', 'halt-dot'] })[0]
 
 export const actions = { station: (_h: Hit) => {}, vehicle: (_key: number) => {}, none: () => {} }
 async function pick(px: number, py: number) {
@@ -171,15 +204,22 @@ async function pick(px: number, py: number) {
 let pointed = 0, busy = false
 export function hide() { pointed = 0; if (hover.element) hover.element.hidden = true; map.getCanvas().style.cursor = '' }
 function point(px: number, py: number) {
-  if (busy || map.isMoving()) return
-  const v = nearest(px, py, 10)
-  map.getCanvas().style.cursor = v || stationAt(px, py) ? 'pointer' : ''
+  if (map.isMoving()) return
+  const v = nearest(px, py, 10), f = stationAt(px, py)
+  map.getCanvas().style.cursor = v || f ? 'pointer' : ''
+  // a dot tells its name where none is written
+  if (f?.layer.id.endsWith('-dot') && f.layer.id !== 'next-dot' && (!v || v.distance >= 5) && hover.element) {
+    pointed = 0
+    hover.element.style.transform = `translate(${px + 14}px,${py + 14}px)`
+    hover.element.hidden = false
+    return hover.element.replaceChildren(String(f.properties.name))
+  }
   void label(v?.key ?? 0, px, py)
 }
 /** Names the vehicle under the pointer. */
 export async function label(key: number, px: number, py: number) {
-  if (busy) return
   if (!key || !hover.element || key === s.vehicle.value?.key) { pointed = 0; if (hover.element) hover.element.hidden = true; return }
+  if (busy) return
   hover.element.style.transform = `translate(${px + 14}px,${py + 14}px)`
   if (key === pointed) return
   pointed = key; busy = true
