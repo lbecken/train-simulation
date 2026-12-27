@@ -203,12 +203,14 @@ function Einstein() {
 /** The base tunnel from known points: both stations, the highest point and the south portal. Kilometres from Erstfeld. */
 const BASE: [number, number][] = [[0, 472], [2, 465], [24, 549], [58, 312], [59.7, 293]]
 function Alps() {
-  const own = g().alps, day = usual.value, base = new URL(import.meta.env.BASE_URL, location.href).href
+  const own = g().alps, day = usual.value, shown = today.value, base = new URL(import.meta.env.BASE_URL, location.href).href
   const p = useAnswer(() => ask('profile', base, UIC.erstfeld, UIC.biasca), []), n = useAnswer(() => ask('gotthard', day), [day])
+  // the counts are those of the day on the clock, so the weeks of maintenance show
+  const counts = useAnswer(() => ask('gotthard', shown).then((x) => ({ ...x, date: dateOf(shown) })), [shown])
   return (
-    <Page lead={own.lead} day={day} show={n && n.key > 0 && <Show label={own.show(clockText(n.time / 60))} demo={() => ({ time: day * DAY + n.time, speed: 10, key: n.key, zoom: 10.6, follow: true })} />}>
+    <Page lead={own.lead} day={shown} show={n && n.key > 0 && <Show label={own.show(clockText(n.time / 60))} demo={() => ({ time: day * DAY + n.time, speed: 10, key: n.key, zoom: 10.6, follow: true })} />}>
       {p && p.line.length > 0 && <Climb line={p.line} base={BASE} marks={p.stops.filter(([name]) => /^(Erstfeld|Göschenen|Airolo|Biasca)$/.test(name))} title={own.picture} names={[own.mountain, own.base]} rest={own.scheme} read={(i) => own.probe(number(p.line[i]![0]), number(p.line[i]![1]))} />}
-      {n && <Text lines={own.body(n)} />}
+      {counts && <Text lines={own.body(counts)} />}
     </Page>
   )
 }

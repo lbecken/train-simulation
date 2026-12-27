@@ -234,6 +234,11 @@ async function guide() {
 }
 
 async function guidelink() {
+  // the Alps page counts the day on the clock: here the base tunnel is maintained
+  const a = await open('?at=2027-01-12T10:40&guide=alps'), counts = async () => (await a.locator('.guide').innerText()).match(/On (\d+ \w+ \d+), (\d+) passenger.* and (\d+) go over/)
+  await a.waitForFunction(() => /passenger trains take/.test(document.querySelector('.guide').textContent), null, { timeout: 15000 }).catch(() => {})
+  const alps = await counts()
+  check('the guide counts the day on the clock', alps?.[1] === '12 January 2027' && +alps[2] < +alps[3], alps?.[0])
   // a link opens a page, and its diagrams answer to the keyboard
   const q = await open('?at=2027-01-26T08:06&guide=hubs', { width: 390, height: 844 })
   await q.waitForSelector('.guide svg'); const before = await text(q, '.guide .readout')
