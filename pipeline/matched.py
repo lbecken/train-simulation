@@ -37,6 +37,19 @@ def load_tails(work, paths):
     return tails, ends
 
 
+def load_parts(work):
+    """-> for every path the blocks of track it runs over: first entry, block * 2 + direction, and the end of each in metres"""
+    raw = np.fromfile(f"{work}/matched.parts", dtype=np.int32)
+    start, at, keep = [0], 0, np.zeros(len(raw), bool)
+    while at < len(raw):
+        k = int(raw[at])
+        keep[at + 1:at + 1 + 2 * k:2] = True
+        start.append(start[-1] + k)
+        at += 1 + 2 * k
+    first = np.flatnonzero(keep)
+    return np.array(start), raw[first], raw.view(np.float32)[first + 1]
+
+
 def report(work):
     con = connect(work, read_only=True)
     head, xy, _ = load_paths(work)

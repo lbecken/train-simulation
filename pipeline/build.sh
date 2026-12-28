@@ -56,7 +56,7 @@ jobs=()
 for step in timetable network survey compile; do $step & jobs+=($!); done
 for job in "${jobs[@]}"; do wait "$job"; done
 
-(cd "$work" && ./matcher network.osm.pbf stops.tsv patterns.tsv matched places.tsv survey.bin)
+(cd "$work" && ./matcher network.osm.pbf stops.tsv patterns.tsv matched places.tsv survey.bin trains.tsv)
 "$python" "$here/pack.py" "$work" "$work/out" "$src/formations.csv" "$src/codes.csv"
 "$python" "$here/scenery.py" "$work" "$work/out"
 "$python" "$here/validate.py" "$work" "$work/out" "$data"

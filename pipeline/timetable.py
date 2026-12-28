@@ -2,6 +2,7 @@
 
 usage: timetable.py GTFS_DIR WORK_DIR
 """
+import datetime
 import sys
 import time
 
@@ -20,6 +21,9 @@ MODE_SQL = """case
 # new high-speed line, even if one leads there: while the Gotthard Base Tunnel is closed for maintenance, trains take
 # the mountain line and need an hour more.
 FAR, SLOW = 40, 75
+# Days whose trains decide which track each route takes where trains meet: days after the start of the timetable, moved on
+# to the next Tuesday, Thursday, Saturday and Sunday. They lie in different seasons, so that works on one line do not count for all.
+SAMPLES = [(28, 1), (95, 3), (180, 5), (270, 6)]
 
 
 def connect(work, read_only=False):
@@ -85,7 +89,27 @@ def build(gtfs, work):
         to '{work}/stops.tsv' (header false, delimiter '\t', quote '')""")
     con.execute(f"""copy (select mode, stops, way from pattern order by id)
         to '{work}/patterns.tsv' (header false, delimiter '\t', quote '')""")
+    trains(con, work)
     return con
+
+
+def trains(con, work):
+    """Writes trains.tsv: sample day, pattern and the minutes of arrival and departure at every stop, for every train."""
+    first = datetime.datetime.strptime(con.sql("select min(feed_start_date) from feed").fetchall()[0][0], "%Y%m%d")
+    with open(f"{work}/trains.tsv", "w") as out:
+        for n, (after, weekday) in enumerate(SAMPLES):
+            day = first + datetime.timedelta(after)
+            day += datetime.timedelta((weekday - day.weekday()) % 7)
+            key, name = day.strftime("%Y%m%d"), day.strftime("%A").lower()
+            rows = con.execute(f"""
+                with service as (
+                  (select service_id from cal where {name} = '1' and start_date <= $1 and end_date >= $1
+                   union select service_id from cal_date where date = $1 and exception_type = '1')
+                  except select service_id from cal_date where date = $1 and exception_type = '2')
+                select p.id, r.times from run r join service using (service_id)
+                join pattern p on p.mode = r.mode and p.stops = r.stops and p.way = r.way
+                where r.mode = 0 order by p.id, r.t0, r.times""", [key]).fetchall()
+            out.writelines(f"{n}\t{pattern}\t{times}\n" for pattern, times in rows)
 
 
 if __name__ == "__main__":

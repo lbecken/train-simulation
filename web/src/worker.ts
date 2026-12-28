@@ -78,6 +78,8 @@ const calls = {
     for (let p = 0; p < f.patternMode.length; p++) if (f.patternMode[p] === Mode.Train) for (let i = f.patternStart[p]!; i < f.patternStart[p + 1]!; i++) trains[f.stopStation[f.patternStop[i]!]!] = 1
     return { meta: { version: f.meta.version, start: f.meta.start, days: f.meta.days }, stations: Array.from({ length: f.stationName.length }, (_, i) => f.hit(i)), trains }
   },
+  /** Prepares the trains of a day while the map is still loading. Other calls are answered in between. */
+  async prepare(time: number) { while (!fleets[0]!.prepare(dayOf(time), 15)) await new Promise((next) => setTimeout(next)) },
   frame,
   board(pack: number, station: number, time: number, arrivals: boolean, limit: number): BoardRow[] {
     return fleets[pack]!.board(station, ...at(time), arrivals, limit, pack === 0 ? isRail : () => true)

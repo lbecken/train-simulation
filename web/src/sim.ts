@@ -1,6 +1,7 @@
 // The simulation: where is every vehicle at a given moment, and what does a station's board say.
 // Pure functions over the packed timetable, so it can run in a worker and in tests.
 import { parse, type Formation } from './data'
+import { finish, settle } from './meets'
 
 export const enum Mode { Train, Tram, Bus, Boat, Funicular, Cable }
 export const enum Group { Long, Inter, RegioExpress, Suburban, Regional, Tram, Bus, Boat, Cable }
@@ -55,12 +56,16 @@ interface Piece { x0: number; y0: number; x1: number; y1: number; d0: number; d1
 export interface Vehicle {
   key: number; trip: number; mode: number; group: number; first: number; count: number
   arr: Float64Array; dep: Float64Array; length: number; cursor: number; pace?: { hop: number; at: Float64Array }
+  /** Seconds at which it has to have left each stop, and the printed arrivals. */ latest: Float64Array; due: Float64Array
+  /** Rides on which it slows down to let another train pass: seconds after departure at every vertex, by hop. */ holds?: Map<number, Float64Array>
 }
 
 /** All services of one timetable day. `from` and `until` say when each vehicle is on the map, in seconds. */
 interface Day { trip: Int32Array; start: Int32Array; end: Int32Array; from: Float64Array; until: Float64Array; next: Map<number, number>; prev: Map<number, number>; second: Set<number> }
 
 const TRIPS = 2 ** 21
+const OVERNIGHT = 32 * 60 // the few trains that run on after eight in the morning of the next day keep their planned seconds
+const EVENING = 20 * 3600 // from this time on the trains of the next day are prepared, so that midnight passes smoothly
 export const makeKey = (pack: number, trip: number, day: number) => pack + 2 * (trip + TRIPS * (day + 1))
 export const keyPack = (key: number) => key % 2
 export const keyTrip = (key: number) => Math.floor(key / 2) % TRIPS
@@ -76,6 +81,7 @@ export class Fleet {
   readonly patternMode; readonly patternStart; readonly patternStop; readonly patternPath
   readonly pathStart; readonly pathTime; readonly pathBase; readonly px: Float64Array; readonly py: Float64Array; readonly pathLength; readonly pathBefore; readonly pathAfter
   readonly timeStart; readonly timeValue; readonly timeEnd: Int32Array
+  readonly blockStart; readonly blockKey; readonly blockEnd
   readonly label; readonly labels: number; readonly labelGroup: Uint8Array
   readonly service; readonly serviceBytes: number
   readonly tripPattern; readonly tripTime; readonly tripT0; readonly tripService; readonly tripLabel: Int32Array; readonly tripNumber; readonly tripFlag; readonly tripFormation
@@ -83,6 +89,7 @@ export class Fleet {
   private seconds = new Map<number, number>()
   private stationCalls?: { start: Int32Array; pattern: Int32Array; index: Int32Array }
   private days = new Map<number, Day>()
+  private settled = new Map<number, Map<number, Vehicle>>()
   active = new Map<number, Vehicle>()
   private names?: string[]
 
@@ -96,6 +103,7 @@ export class Fleet {
     this.patternMode = file.get('patternMode'); this.patternStart = i32('patternStart'); this.patternStop = i32('patternStop'); this.patternPath = i32('patternPath')
     this.pathStart = i32('pathStart'); this.pathTime = file.get('pathTime') as Uint16Array; this.pathLength = i32('pathLength'); this.pathBase = file.get('pathBase') as Uint16Array; this.pathBefore = i32('pathBefore'); this.pathAfter = i32('pathAfter')
     this.px = Float64Array.from(i32('pathLon'), (v) => lonToX(v / 1e6)); this.py = Float64Array.from(i32('pathLat'), (v) => latToY(v / 1e6))
+    this.blockStart = i32('blockStart'); this.blockKey = i32('blockKey'); this.blockEnd = file.get('blockEnd') as Uint16Array
     this.timeStart = i32('timeStart'); this.timeValue = file.get('timeValue') as Uint16Array
     this.timeEnd = new Int32Array(this.timeStart.length - 1)
     for (let i = 0; i < this.timeEnd.length; i++) { let t = 0; for (let k = this.timeStart[i]!; k < this.timeStart[i + 1]!; k++) t += this.timeValue[k]!; this.timeEnd[i] = t }
@@ -190,8 +198,44 @@ export class Fleet {
     return out
   }
 
-  /** Turns whole-minute times into a movement in seconds: planned seconds where published, short stops, no two events at once. */
+  /** One service of a day with its times in seconds. Trains are settled with each other, so that they pass where there are two tracks. */
   vehicle(trip: number, day: number): Vehicle {
+    if (!this.meets(trip) || !this.runs(trip, day)) return this.plan(trip, day)
+    return { ...this.trains(day).get(trip)! }
+  }
+  private meets(trip: number) { return this.patternMode[this.tripPattern[trip]!] === Mode.Train && this.tripT0[trip]! + this.timeEnd[this.tripTime[trip]!]! < OVERNIGHT }
+  /** All trains of a day. */
+  private trains(day: number) {
+    const known = this.settled.get(day)
+    if (known) { this.settled.delete(day); this.settled.set(day, known); return known }
+    const work = this.ahead?.day === day ? this.ahead.work : this.gather(day)
+    if (this.ahead?.day === day) this.ahead = undefined
+    return finish(work)
+  }
+  private ahead?: { day: number; work: Generator<void, Map<number, Vehicle>> }
+  /** Works on the trains of a day before they are needed, for some milliseconds at a time. Returns whether they are ready. */
+  prepare(day: number, budget: number): boolean {
+    if (day >= this.meta.days || this.settled.has(day)) return true
+    if (this.ahead?.day !== day) this.ahead = { day, work: this.gather(day) }
+    for (const end = performance.now() + budget; performance.now() < end;) if (this.ahead.work.next().done) { this.ahead = undefined; return true }
+    return false
+  }
+  private *gather(day: number): Generator<void, Map<number, Vehicle>> {
+    const d = this.day(day), list: Vehicle[] = [], until: number[] = []
+    for (let i = 0; i < d.trip.length; i++) {
+      if (i % 256 === 0) yield
+      const t = d.trip[i]!
+      if (this.meets(t)) { list.push(this.plan(t, day)); until.push(d.until[i]!) }
+    }
+    yield* settle(this, list, until)
+    const made = new Map(list.map((v) => [v.trip, v]))
+    if (this.settled.size > 3) this.settled.delete(this.settled.keys().next().value!)
+    this.settled.set(day, made)
+    return made
+  }
+
+  /** Turns whole-minute times into a movement in seconds: planned seconds where published, short stops, no two events at once. */
+  plan(trip: number, day: number): Vehicle {
     const pattern = this.tripPattern[trip]!, first = this.patternStart[pattern]!, count = this.patternStart[pattern + 1]! - first, mode = this.patternMode[pattern]!
     const m = this.minutes(trip), arr = new Float64Array(count), dep = new Float64Array(count), number = this.tripNumber[trip]!, form = this.tripFormation[trip]!
     const exact = (stop: number, departure: 0 | 1, planned: number) => {
@@ -239,7 +283,7 @@ export class Fleet {
       arr[i] = Math.min(Math.max(t, prev + Math.min(20, gap * 0.6)), i === count - 1 ? dep[i]! : latest)
     }
     const group = this.labelGroup[this.tripLabel[trip]!]!, f = this.meta.formations[form]
-    return { key: makeKey(this.pack, trip, day), trip, mode, group, first, count, arr, dep, length: f ? f.length : TYPICAL[group]!, cursor: 0 }
+    return { key: makeKey(this.pack, trip, day), trip, mode, group, first, count, arr, dep, length: f ? f.length : TYPICAL[group]!, cursor: 0, latest: high, due: Float64Array.from({ length: count }, (_, i) => m[2 * i]! * 60) }
   }
 
   /** Brings the set of running vehicles up to date. `sec` counts from midnight of `day`. */
@@ -256,28 +300,57 @@ export class Fleet {
       }
     }
     for (const key of this.active.keys()) if (!seen.has(key)) this.active.delete(key)
+    if (sec > EVENING) this.prepare(day + 1, 10)
+  }
+
+  private profiles = new Map<number, { along: Float64Array; way: Float64Array; took: Float64Array }>()
+  /** The line of a path: metres from its start at every vertex, and for the piece before it its length and its shortest time. */
+  profile(path: number) {
+    const known = this.profiles.get(path)
+    if (known) return known
+    const a = this.pathStart[path]!, n = this.pathStart[path + 1]! - a, base = this.pathBase[path]!, along = new Float64Array(n), way = new Float64Array(n), took = new Float64Array(n)
+    // the scale changes so little along a path that a straight line describes it
+    const y0 = this.py[a]!, scale = metresAt(y0), bend = 2 * Math.PI * Math.tanh(Math.PI * (1 - 2 * y0))
+    for (let k = 1; k < n; k++) {
+      const x = this.px[a + k]! - this.px[a + k - 1]!, y = this.py[a + k]! - this.py[a + k - 1]!
+      way[k] = Math.sqrt(x * x + y * y) * scale * (1 + bend * (this.py[a + k]! - y0))
+      took[k] = ((this.pathTime[a + k]! - this.pathTime[a + k - 1]!) / 65535) * base
+      along[k] = along[k - 1]! + way[k]!
+    }
+    const made = { along, way, took }
+    this.profiles.set(path, made)
+    return made
   }
 
   /**
-   * Seconds after departure at which a ride of `time` seconds passes each vertex of a path. The stored profile is the
-   * fastest one the track allows. With time to spare a train keeps to a lower top speed; if the timetable is tighter
-   * than the profile, which whole minutes can cause on short rides, everything is a little faster.
+   * Seconds at which a ride of `time` seconds from vertex `from` to vertex `to` of a path passes each of them, counted from
+   * `start`. The stored profile is the fastest one the track allows. With time to spare a train keeps to a lower top speed;
+   * if the timetable is tighter than the profile, which whole minutes can cause on short rides, everything is a little faster.
    */
-  private pace(path: number, time: number): Float64Array {
-    const a = this.pathStart[path]!, n = this.pathStart[path + 1]! - a, base = this.pathBase[path]!, out = new Float64Array(n)
-    if (time <= base || !base) { for (let k = 0; k < n; k++) out[k] = (this.pathTime[a + k]! / 65535) * time; return out }
-    const way = new Float64Array(n), took = new Float64Array(n)
-    let total = 0, top = 0
-    for (let k = 1; k < n; k++) {
-      way[k] = Math.hypot(this.px[a + k]! - this.px[a + k - 1]!, this.py[a + k]! - this.py[a + k - 1]!) * metresAt(this.py[a + k]!)
-      took[k] = ((this.pathTime[a + k]! - this.pathTime[a + k - 1]!) / 65535) * base
-      total += way[k]!; top = Math.max(top, way[k]! / Math.max(took[k]!, 0.01))
+  ride(path: number, from: number, to: number, time: number, out: Float64Array, start: number, took = this.profile(path).took) {
+    const { way } = this.profile(path)
+    let base = 0, total = 0, slow = 0 // slow: seconds per metre at the top speed
+    for (let k = from + 1; k <= to; k++) { base += took[k]!; total += way[k]! }
+    if (time > base && total > 0) {
+      slow = time / total
+      for (let r = 0; r < 20; r++) {
+        let free = 0, held = 0
+        for (let k = from + 1; k <= to; k++) if (way[k]! * slow > took[k]!) held += way[k]!; else free += took[k]!
+        const next = held > 0 ? (time - free) / held : slow
+        if (slow - next < 1e-9 * slow) break
+        slow = next
+      }
     }
-    let slow = total / time, fast = top
-    for (let r = 0; r < 16; r++) { const v = (slow + fast) / 2; let s = 0; for (let k = 1; k < n; k++) s += Math.max(took[k]!, way[k]! / v); if (s > time) slow = v; else fast = v }
-    for (let k = 1; k < n; k++) out[k] = out[k - 1]! + Math.max(took[k]!, way[k]! / slow)
-    const fit = time / out[n - 1]!
-    for (let k = 1; k < n; k++) out[k]! *= fit
+    let sum = 0
+    for (let k = from + 1; k <= to; k++) sum += Math.max(took[k]!, way[k]! * slow)
+    const fit = sum > 0 ? time / sum : 0
+    out[from] = start
+    for (let k = from + 1, t = start; k <= to; k++) out[k] = t += Math.max(took[k]!, way[k]! * slow) * fit
+  }
+  /** Seconds after departure at which a ride of `time` seconds passes each vertex of a path. */
+  pace(path: number, time: number): Float64Array {
+    const n = this.pathStart[path + 1]! - this.pathStart[path]!, out = new Float64Array(n)
+    this.ride(path, 0, n - 1, time, out, 0)
     return out
   }
 
@@ -297,7 +370,7 @@ export class Fleet {
       const k = atEnd ? b - 1 : a
       return this.spot(k, atEnd ? 1 : 0, hop, true)
     }
-    if (v.pace?.hop !== hop) v.pace = { hop, at: this.pace(path, v.arr[i + 1]! - v.dep[i]!) }
+    if (v.pace?.hop !== hop) v.pace = { hop, at: v.holds?.get(hop) ?? this.pace(path, v.arr[i + 1]! - v.dep[i]!) }
     const f = t - v.dep[i]!, { at } = v.pace
     let lo = 0, hi = b - a
     while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (at[mid]! <= f) lo = mid; else hi = mid }
@@ -311,7 +384,7 @@ export class Fleet {
   }
 
   /** The line continues from one hop to the next, i.e. the vehicle does not reverse at the stop between them. */
-  private joins(v: Vehicle, hop: number) {
+  joins(v: Vehicle, hop: number) {
     if (hop < 0 || hop + 1 >= v.count - 1) return false
     const p = this.patternPath[v.first + hop]!, q = this.patternPath[v.first + hop + 1]!
     if (p < 0 || q < 0) return false

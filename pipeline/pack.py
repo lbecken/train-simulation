@@ -17,7 +17,7 @@ from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 
 import formations
-from matched import load_paths, load_tails
+from matched import load_parts, load_paths, load_tails
 from timetable import connect
 
 PACKS = {"main": (0, 1, 3, 4, 5), "bus": (2,)}
@@ -154,6 +154,20 @@ def pack(work, out, formation_csv, codes_csv, pack_name):
     np.save(f"{work}/{pack_name}.paths.npy", np.concatenate([ids, wanted + len(head)]))  # for scenery.py
     p_xy, p_frac = np.concatenate(p_xy), np.concatenate(p_frac)
 
+    # blocks of track that trains use in both directions, so that the app can let them pass each other where there are
+    # two tracks: block * 2 + direction, counted from 2, or 0 for all other track, and where each ends, as a share
+    b_start, b_key, b_end = [0], [], []
+    if pack_name == "main":
+        first, key, end = load_parts(work)
+        both = np.intersect1d(key[key % 2 == 0] // 2, key[key % 2 == 1] // 2)
+        key = np.where(np.isin(key // 2, both), (np.searchsorted(both, key // 2) + 1) * 2 + key % 2, 0)
+        for i in ids:
+            k, e = key[first[i]:first[i + 1]], end[first[i]:first[i + 1]]
+            last = np.flatnonzero(np.diff(k, append=-1))  # neighbouring pieces of other track are one
+            b_key += k[last].tolist()
+            b_end += np.rint(e[last] / max(1, e[-1]) * 65535).astype(int).tolist() if len(e) else []
+            b_start.append(len(b_key))
+
     # how important each station is, so the map can label the important ones first: calls per day,
     # with fast trains counting more and local transport less (some cable cars run every few seconds)
     weight = {s: int(b.sum()) for s, b in bits.items()}
@@ -209,6 +223,7 @@ def pack(work, out, formation_csv, codes_csv, pack_name):
         "pathBefore": (i32(ends[:, 0]), "shuffle"), "pathAfter": (i32(ends[:, 1]), "shuffle"),
         "pathStart": (i32(p_start), "delta shuffle"), "pathLength": (i32(p_len), "shuffle"), "pathBase": (u16(p_base), "shuffle"),
         "pathLon": (i32(p_xy[:, 0]), "delta shuffle"), "pathLat": (i32(p_xy[:, 1]), "delta shuffle"), "pathTime": (u16(p_frac), "delta shuffle"),
+        "blockStart": (i32(b_start), "delta shuffle"), "blockKey": (i32(b_key), "delta shuffle"), "blockEnd": (u16(b_end), "shuffle"),
         "timeStart": (i32(time_start), "delta shuffle"), "timeValue": (u16([x for t in times for x in t]), "shuffle"),
         "label": (i32(label.T.ravel()), "shuffle"),
         "service": (np.packbits(np.array([bits.get(s, np.zeros(days, np.uint8)) for s in services]), axis=1, bitorder="little").ravel(), ""),

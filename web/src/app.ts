@@ -21,6 +21,7 @@ export async function start(container: HTMLElement) {
     s.busiest.value = [...stations].sort((a, b) => b.visits - a.visits).slice(0, 12)
     const wish = readLink()
     second()
+    void ask('prepare', clock())
     await startMap(container, new URL(BASE, location.href).href, stations, main.trains)
     s.ready.value = true
     if (wish.station) openStation(wish.station)

@@ -2,7 +2,9 @@
 import { readFileSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
 import { beforeAll, describe, expect, test } from 'vitest'
+import { sharing } from '../tools/sharing'
 import { anchorOf, thin } from '../src/calls'
+import { finish, settle } from '../src/meets'
 import { Fleet, Group, keyDay, keyTrip, metresAt, Mode } from '../src/sim'
 
 const load = (name: string, pack: number) => {
@@ -201,6 +203,48 @@ describe('trains at platforms', () => {
     expect(d.next.size).toBeGreaterThan(5000)
     for (const [trip, next] of d.next) expect(d.until[at.get(trip)!]).toBe(d.from[at.get(next)!])
   })
+})
+
+describe('trains that meet', () => {
+  test('hardly any drive through each other on a single track', () => {
+    const met = new Set<string>()
+    let most = 0
+    for (let t = 10 * HOUR; t < 10.25 * HOUR; t += 10) {
+      const { pairs, trains } = sharing(main, tuesday, t)
+      most = Math.max(most, trains)
+      for (const p of pairs) if (p.facing && !p.standing) met.add(`${p.a.key} ${p.b.key}`)
+    }
+    expect(most).toBeGreaterThan(700)
+    expect(met.size).toBeLessThan(14) // it was 38 before the meetings were settled
+  })
+  test('settling keeps the printed minutes, the order of all times and the exact seconds of the railways', () => {
+    const d = main.day(tuesday), trips = [...d.trip].filter((t) => main.patternMode[main.tripPattern[t]!] === Mode.Train)
+    let later = 0, slowed = 0
+    for (const t of trips) {
+      const plan = main.plan(t, tuesday), v = main.vehicle(t, tuesday)
+      slowed += v.holds?.size ?? 0
+      for (let i = 0; i < v.count; i++) {
+        if (i) expect(v.arr[i]!).toBeGreaterThan(v.dep[i - 1]!)
+        expect(v.dep[i]!).toBeGreaterThanOrEqual(v.arr[i]! - 1e-6)
+        if (i === v.count - 1 || v.dep[i] === plan.dep[i]) continue
+        later++
+        expect(v.dep[i]!).toBeGreaterThan(plan.dep[i]! - 1e-6)
+        expect(Math.floor(v.dep[i]! / 60), `${main.tripNumber[t]} stop ${i}`).toBe(Math.floor(plan.dep[i]! / 60))
+      }
+    }
+    expect(later).toBeGreaterThan(500); expect(slowed).toBeGreaterThan(200)
+  })
+  test('most meetings can be settled', () => {
+    const d = main.day(tuesday), trips = [...d.trip].filter((t) => main.patternMode[main.tripPattern[t]!] === Mode.Train), until = trips.map((t) => d.until[d.trip.indexOf(t)]!)
+    const r = finish(settle(main, trips.map((t) => main.plan(t, tuesday)), until))
+    expect(r.met).toBeGreaterThan(1000); expect(r.left() / r.met).toBeLessThan(0.35)
+  })
+  test('the evening prepares the next day without changing it', () => {
+    const a = load('main', 0), b = load('main', 0), at = (f: Fleet) => { const l: number[] = []; for (const v of f.active.values()) { const p = f.locate(v, 6 * HOUR); if (p) l.push(v.key, p.x, p.y) } return l }
+    for (let t = 20.5 * HOUR; t < 24 * HOUR; t += 60) a.update(tuesday, t)
+    a.update(tuesday + 1, 6 * HOUR); b.update(tuesday + 1, 6 * HOUR)
+    expect(at(a)).toEqual(at(b))
+  }, 20000)
 })
 
 test('search ignores accents and prefers busy stations', () => {

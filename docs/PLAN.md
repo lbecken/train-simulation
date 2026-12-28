@@ -68,9 +68,9 @@ All numbers come from the timetable published on 19 December 2026.
 | How many vehicles at once? (summer weekday peaks) | 752 trains, 4,442 buses, 396 trams, 73 boats |
 | Do services follow real routes? | Trains 99.6%, trams 99.9%, buses 98.0%, boats 100%, weighted by services. Cable cars are straight lines |
 | Are the boards right? | 120 of 123 departures match an independent public board, all on the same platform |
-| How big is the full year? | 5.8 MB for trains, trams, boats and cable cars, 9.7 MB for buses (loaded afterwards), 0.5 MB for the network lines. For 3D: 0.9 MB of heights, 2.7 MB of tracks of which only the parts in view are loaded |
+| How big is the full year? | 6.3 MB for trains, trams, boats and cable cars, 9.8 MB for buses (loaded afterwards), 0.5 MB for the network lines. For 3D: 0.9 MB of heights, 2.7 MB of tracks of which only the parts in view are loaded |
 | Do we know which train type runs? | Yes for 98% of SBB trains, from SBB's published annual formation plan |
-| Do trains share a track? | In the hour from 7 to 8, 434 pairs do for a moment, down from 815 before trains stood at their exact platforms. Most are opposing trains on single track that brush for some seconds |
+| Do trains share a track? | In the hour from 7 to 8, 247 pairs do for a moment, down from 434 before meetings were settled and 815 before trains stood at their exact platforms. 43 of them are opposing trains that both move, down from 188; many others stand coupled or one behind the other at a platform |
 | Do trains stand on the rails in 3D? | Yes: 95 of 100 cars within 3 cm of the drawn rail |
 | Is the 3D view fast enough? | Script work is about 4 ms per picture, and Zürich, the heaviest place, has about 3.8 million triangles. The frame rate on a real graphics card is not measured yet |
 
@@ -96,13 +96,20 @@ All numbers come from the timetable published on 19 December 2026.
 - **Exact platforms.** Trains stop centred at their platform, from surveyed platform edges and sector
   signs. A train that ends its journey stays and leaves again as the next service where the track,
   the operator and the times allow it.
-- **Single track.** Opposing trains must meet where there are two tracks. Most do, because the timetable is
-  built that way, but the data has whole minutes and no passing times. **Not built yet:** a build step that settles
-  each meeting. Between 10 and 11 on a working day, about 150 pairs share one track for some 11 seconds while both
-  move, out of 809 trains; seen from the front of a train, that is about once in three hours. In four of ten cases a
-  second track lies right beside, in the others the loop is a few hundred metres away and seconds have to change.
-  Giving each direction a fixed track does not help: it moves the problem to lines with four tracks. Platforms "41/42"
-  and "43/44" in Zürich HB also put two trains on one track. `web/tools/conflicts.ts` counts all of this.
+- **Single track.** Opposing trains must meet where there are two tracks. The timetable is built that way, but the
+  data has whole minutes, no passing times, and no tracks for many stations. Two steps settle the meetings:
+  1. *Which track* (`pipeline/meets.hpp`, in the build). The trains of four sample days are run over their routes.
+     Where two of them would need the same single track, a route moves to the other track of a loop or station, if that
+     makes all meetings together better. Published platforms stay, unless the timetable puts two opposing trains on one.
+  2. *Which second* (`web/src/meets.ts`, in the app, once per day). For each meeting that is left, one train goes
+     first. The other leaves a little later within its printed minute, or slows down on the way and reaches the
+     second track just in time. Published seconds and printed minutes never change.
+
+  Between 10 and 11 on a working day, 25 pairs still drive through each other for some 10 seconds while both move, out
+  of 809 trains; it was 149 before. What is left are places where the timetable and the mapped tracks contradict each
+  other, some large stations, and loops that are too far away for the time there is. Platforms "41/42" and "43/44" in
+  Zürich HB still put two trains on one track. `web/tools/conflicts.ts` counts all of this from the positions of the
+  cars alone, and a unit test stops the publication if the number rises.
 - **Diversions.** The timetable gives stops and times, not the route. A long non-stop ride planned far too slowly for a
   new high-speed line is sent over the old one. This matters from 11 to 22 January 2027, when the Gotthard
   Base Tunnel is maintained and most long-distance trains cross the mountain.
@@ -178,7 +185,7 @@ Each phase ends with something you can open and use.
 
 | Risk | Plan |
 |---|---|
-| Trains meeting head-on on one track | Loop assignment in the build; count failures and fail the check if they rise |
+| Trains meeting head-on on one track | Built: tracks are assigned in the build, seconds in the app, and a test fails if the number of head-on meetings rises |
 | 0.2% of hops take an absurd detour because of a gap in the map | Detect by length and speed; correct in a small override file |
 | 2% of bus hops have no route, mostly abroad | Those buses are left out between the two stops, not drawn on an invented line |
 | 3D speed on ordinary laptops and phones is unknown, and building data is heavy | The picture gets simpler by itself when it is slow; measure on real devices |

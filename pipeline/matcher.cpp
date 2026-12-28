@@ -1,13 +1,15 @@
 // Places public transport services on the real network from OpenStreetMap.
 //
-// usage: matcher network.osm.pbf stops.tsv patterns.tsv out_prefix [places.tsv [survey.bin]]
+// usage: matcher network.osm.pbf stops.tsv patterns.tsv out_prefix [places.tsv [survey.bin [trains.tsv]]]
 //   stops.tsv     lon lat uic platform              (one stop per line, tab separated)
 //   patterns.tsv  mode stop,stop,stop [way]         (modes: see enum Mode; way: one digit per hop, 1 = by the old line)
+//   trains.tsv    day pattern arr,dep,arr,dep,...     (trains of some sample days, times in minutes)
 //   places.tsv    exact stopping places of trains, "lon lat" per track (see platforms.py)
 //   out_prefix.paths     unique paths with a time fraction per vertex
 //   out_prefix.tails     track beyond the first and last point of each path, where trains reach past them
 //   out_prefix.heights   height profile of each path, then of each tail
 //   out_prefix.tracks    all tracks with heights, for the 3D view
+//   out_prefix.parts     which blocks of track every train path runs over
 //   out_prefix.patterns  path number for every hop of every pattern (-1: outside the map)
 //
 // Each pattern is matched as a whole: every stop has several candidate positions and travel
@@ -19,6 +21,7 @@
 #include <osmium/visitor.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -182,12 +185,13 @@ static Graph G[NETS];
 // Tracks for more than this (m/s) are new lines. They cost so much on hops that have to use the old line that any other way is taken.
 static const float NEW_LINE = 45, KEEP_OFF = 8;
 
-struct Stop { P p; std::vector<P> at; };  // at: known positions on the right track
+struct Stop { P p; std::vector<P> at; bool sure = true; };  // at: known positions on the right track, sure: they are surveyed
+static const float SPARE = 5000;  // added to the distance of tracks that are only used to let trains pass each other
 static std::vector<Stop> stops;
 
 static std::vector<Cand> candidates(int mode, const Stop& s) {
   const auto& c = CFG[mode]; std::vector<Cand> out; if (!c.k) return out; const Graph& g = G[c.net];
-  bool ex = !s.at.empty() && mode == TRAIN; const std::vector<P> usual{s.p};
+  bool ex = !s.at.empty() && mode == TRAIN; const bool ex_known = ex; const std::vector<P> usual{s.p};
   for (float R : c.rad) {
     if (ex) R = 3; std::unordered_map<uint32_t, Cand> best; for (P o : ex ? s.at : usual) { int q = std::ceil(R / Graph::CELL), cx = std::floor(o.x / Graph::CELL), cy = std::floor(o.y / Graph::CELL);
     for (int x = cx - q; x <= cx + q; x++) for (int y = cy - q; y <= cy + q; y++) { auto it = g.grid.find(Graph::key(x, y)); if (it == g.grid.end()) continue;
@@ -200,6 +204,8 @@ static std::vector<Cand> candidates(int mode, const Stop& s) {
     if (!best.empty()) { for (auto& b : best) out.push_back(b.second); break; }
     if (ex) ex = false;
   }
+  // the track beside, for trains that could not pass each other otherwise
+  if (mode == TRAIN && ex_known) { Stop o; o.p = s.p; for (Cand c2 : candidates(mode, o)) if (c2.snap < 15 * .6f && std::none_of(out.begin(), out.end(), [&](const Cand& b) { return b.e == c2.e; })) { c2.snap += SPARE; out.push_back(c2); } }
   std::sort(out.begin(), out.end(), [](const Cand& a, const Cand& b) { return a.snap != b.snap ? a.snap < b.snap : a.e < b.e; }); if ((int)out.size() > c.k) out.resize(c.k); return out;
 }
 
@@ -231,8 +237,10 @@ static std::vector<P> tail(const Graph& g, int mode, const Cand& c, int dir, dou
 
 struct Search {
   std::vector<float> D; std::vector<uint32_t> prev, seen, done; uint32_t tick = 0; int mode = -1; bool old = false;
+  const std::unordered_map<int32_t, float>* dear = nullptr; const std::vector<int32_t>* key = nullptr;  // blocks to keep off, by how many times
   using Q = std::pair<float, uint32_t>;
-  float ec(const Graph& g, uint32_t d) const { const Edge& e = g.E[d >> 1]; return e.len / e.v * ((d & 1) ? e.mr : e.mf) * CFG[mode].cls[e.cls] * (old && e.v > NEW_LINE ? KEEP_OFF : 1); }
+  float ec(const Graph& g, uint32_t d) const { const Edge& e = g.E[d >> 1]; return e.len / e.v * ((d & 1) ? e.mr : e.mf) * CFG[mode].cls[e.cls] * (old && e.v > NEW_LINE ? KEEP_OFF : 1) * (dear ? factor(d) : 1); }
+  float factor(uint32_t d) const { auto it = dear->find((*key)[d]); return it == dear->end() ? 1 : it->second; }
   // Cost from (src, direction) to every target in both directions. Optionally returns one path.
   void run(int m, const Cand& s, int dir, const std::vector<Cand>& T, std::vector<float>& cost, int want, std::vector<uint32_t>* path, float bound = INFINITY) {
     mode = m; const auto& c = CFG[m]; const Graph& g = G[c.net]; size_t N = 2 * g.E.size();
@@ -259,6 +267,8 @@ struct Search {
   }
 };
 
+#include "meets.hpp"
+
 // The fewest points that keep a line within a tolerance, seen from above.
 static std::vector<P> thin(const std::vector<P>& p, double tolerance) {
   std::vector<uint8_t> keep(p.size(), 0); keep[0] = keep[p.size() - 1] = 1; std::vector<std::pair<size_t, size_t>> todo{{0, p.size() - 1}};
@@ -270,7 +280,8 @@ static std::vector<P> thin(const std::vector<P>& p, double tolerance) {
   std::vector<P> out; for (size_t i = 0; i < p.size(); i++) if (keep[i]) out.push_back(p[i]); return out;
 }
 
-struct Path { uint8_t mode, straight; float len, tmin; std::vector<P> p; std::vector<uint16_t> f; std::vector<Knot> h; };
+struct Part { uint32_t d; float from, to; };  // a piece of a directed edge, in metres along it
+struct Path { uint8_t mode, straight; float len, tmin; std::vector<P> p; std::vector<uint16_t> f; std::vector<Knot> h; std::vector<Part> parts; };
 
 // Direction of a line as a function of the distance along it. Maps draw a curve as a chain of straight pieces, so the
 // turn at each corner is spread over the halves of the pieces next to it; otherwise every corner looks like a sharp bend.
@@ -317,7 +328,7 @@ int main(int argc, char** argv) {
   { Survey survey(argc > 6 ? argv[6] : ""); raise(G[RAIL], survey, [](size_t n, std::function<void(size_t)> fn) { std::atomic<size_t> i{0}; std::vector<std::thread> t; for (unsigned k = 0; k < std::max(1u, std::thread::hardware_concurrency()); k++) t.emplace_back([&] { for (size_t a; (a = i.fetch_add(64)) < n;) for (size_t j = a; j < std::min(n, a + 64); j++) fn(j); }); for (auto& x : t) x.join(); }); log("heights set"); }
   { std::ifstream f(argv[2]), places(argc > 5 ? argv[5] : ""); std::string l, at; while (at.clear(), std::getline(f, l)) { std::vector<std::string> c; std::stringstream s(l); std::string x; while (std::getline(s, x, '\t')) c.push_back(x); c.resize(4); Stop st{{std::stod(c[0]) * KX, std::stod(c[1]) * KY}, {}}; std::string pl = c[3];
       if (std::getline(places, at)) { std::stringstream z(at); double lon, lat; while (z >> lon >> lat) { P p{lon * KX, lat * KY}; if (dist(p, st.p) < 1500) st.at.push_back(p); } if (!st.at.empty()) { st.p = st.at[0]; stops.push_back(st); continue; } }
-      auto it = platforms.find(c[2] + "|" + pl); if (it == platforms.end()) { while (!pl.empty() && !std::isdigit((unsigned char)pl.back())) pl.pop_back(); it = platforms.find(c[2] + "|" + pl); } if (!c[2].empty() && it != platforms.end() && dist(it->second, st.p) < 600) { st.p = it->second; st.at = {st.p}; } else if (at == "?") st.at = {st.p}; stops.push_back(st); } }
+      auto it = platforms.find(c[2] + "|" + pl); if (it == platforms.end()) { while (!pl.empty() && !std::isdigit((unsigned char)pl.back())) pl.pop_back(); it = platforms.find(c[2] + "|" + pl); } if (!c[2].empty() && it != platforms.end() && dist(it->second, st.p) < 600) { st.p = it->second; st.at = {st.p}; } else if (at == "?") { st.at = {st.p}; st.sure = false; } stops.push_back(st); } }
   struct Pat { int mode; std::vector<int> s; std::string way; }; std::vector<Pat> pats; { std::ifstream f(argv[3]); std::string l; while (std::getline(f, l)) { Pat p; size_t t = l.find('\t'); p.mode = std::stoi(l.substr(0, t)); size_t u = l.find('\t', t + 1); if (u != std::string::npos) p.way = l.substr(u + 1); std::stringstream s(l.substr(t + 1, u - t - 1)); std::string x; while (std::getline(s, x, ',')) p.s.push_back(std::stoi(x)); pats.push_back(p); } }
   unsigned NT = std::max(1u, std::thread::hardware_concurrency()); auto par = [&](size_t n, std::function<void(size_t, Search&)> fn) { std::atomic<size_t> i{0}; std::vector<std::thread> t; for (unsigned k = 0; k < NT; k++) t.emplace_back([&] { Search s; for (size_t j; (j = i++) < n;) fn(j, s); }); for (auto& x : t) x.join(); };
   std::map<std::pair<int, int>, int> ci; std::vector<std::pair<int, int>> ck; auto cid = [&](int m, int s) { auto r = ci.emplace(std::make_pair(m, s), ck.size()); if (r.second) ck.push_back({m, s}); return r.first->second; };
@@ -336,13 +347,60 @@ int main(int argc, char** argv) {
       if (e == k) { k++; continue; } int b = std::min_element(d.begin(), d.end()) - d.begin(); for (size_t j = e; j-- > k;) { int a = B[j - k][b]; pick[i][j] = int64_t(a) * C[hk[h[j]].second].size() * 2 + b; b = dep[j - k][a]; } k = e; } });
   std::map<std::pair<int, int64_t>, int> ui; std::vector<std::pair<int, int64_t>> uk; for (size_t i = 0; i < pats.size(); i++) for (size_t k = 0; k < ph[i].size(); k++) { auto r = ui.emplace(std::make_pair(ph[i][k], pick[i][k]), uk.size()); if (r.second) uk.push_back(r.first->first); } log("chains chosen, unique paths " + std::to_string(uk.size()));
   std::vector<Path> out(uk.size()); std::atomic<int> none{0}; std::vector<std::vector<std::atomic<uint8_t>>> used; for (auto& g : G) used.emplace_back(g.E.size());
+  // The way of every hop, and other tracks for trains that would meet head-on.
+  auto way = [&](size_t i, int64_t pk, Search& s, std::vector<uint32_t>& es, const std::unordered_map<int32_t, float>* dear, const std::vector<int32_t>* key) { int h = uk[i].first; auto [ca, cb, old] = hk[h]; int m = ck[ca].first, nb = C[cb].size() * 2; std::vector<float> c; s.old = old; s.dear = dear; s.key = key; s.run(m, C[ca][pk / nb / 2], (pk / nb) & 1, C[cb], c, pk % nb, &es); s.dear = nullptr; };
+  std::vector<std::vector<uint32_t>> track(uk.size());
+  if (argc > 7) {
+    Meets meets(G[RAIL]); meets.routes.resize(uk.size()); std::vector<std::function<bool(Search&, const std::unordered_map<int32_t, float>&, Meets::Route&)>> other(uk.size());
+    // what a way costs in running time; not every railway keeps left, so the wrong side does not count here
+    auto make = [&](size_t i, int64_t pk, const std::vector<uint32_t>& es) { int h = uk[i].first, nb = C[hk[h].second].size() * 2; const Cand &A = C[hk[h].first][pk / nb / 2], &B = C[hk[h].second][pk % nb / 2]; float lo = es[0] & 1 ? G[RAIL].E[A.e].len - A.off : A.off, hi = es.back() & 1 ? G[RAIL].E[B.e].len - B.off : B.off, cost = 0; for (size_t k = 0; k < es.size(); k++) { const Edge& E = G[RAIL].E[es[k] >> 1]; cost += ((k + 1 < es.size() ? E.len : hi) - (k ? 0 : lo)) / E.v * std::min(E.mf, E.mr) * (hk[h].old && E.v > NEW_LINE ? KEEP_OFF : 1); }return meets.route(es, lo, hi, cost); };
+    par(uk.size(), [&](size_t i, Search& s) { auto [h, pk] = uk[i]; if (ck[hk[h].first].first != TRAIN || pk < 0) return; std::vector<uint32_t> es; way(i, pk, s, es, nullptr, nullptr); if (es.empty()) return; meets.routes[i] = make(i, pk, es); other[i] = [&, i](Search& z, const std::unordered_map<int32_t, float>& dear, Meets::Route& r) { std::vector<uint32_t> q; way(i, uk[i].second, z, q, &dear, &meets.key); if (q.empty()) return false; r = make(i, uk[i].second, q); return true; }; });
+    std::ifstream f(argv[7]); std::string l; while (std::getline(f, l)) { std::stringstream z(l); int day, pat; std::string times, x; z >> day >> pat >> times; std::stringstream y(times); std::vector<float> t; while (std::getline(y, x, ',')) t.push_back(std::stof(x) * 60); if (pats[pat].mode != TRAIN) continue; size_t n = pats[pat].s.size(); if (t.size() != 2 * n) continue;
+      Meets::Trip trip; trip.day = day; meets.days = std::max(meets.days, day + 1); for (size_t k = 0; k + 1 < n; k++) { int u = ui[{ph[pat][k], pick[pat][k]}]; trip.path.push_back(meets.routes[u].es.empty() ? -1 : u); }
+      // the app lets trains leave as early in their minute as the ride allows, and arrive 40 seconds before
+      trip.arr.resize(n); trip.dep.resize(n); trip.arr[0] = trip.dep[0] = t[1]; for (size_t k = 1; k < n; k++) { int u = trip.path[k - 1]; float least = 0; if (u >= 0) { auto& r = meets.routes[u]; for (size_t j = 0; j < r.v.size(); j++) least += (r.s[j + 1] - r.s[j]) / r.v[j]; least += 20; } float a = trip.dep[k - 1] + least; trip.dep[k] = std::max(t[2 * k + 1], std::min(a + 20, t[2 * k + 1] + 59)); trip.arr[k] = std::max(trip.dep[k - 1] + 10, t[2 * k + 1] > t[2 * k] ? std::max(t[2 * k], a) : k + 1 == n ? trip.dep[k] : std::max(trip.dep[k] - 40, std::min(a, trip.dep[k] - 10))); trip.dep[k] = std::max(trip.dep[k], trip.arr[k]); }
+      meets.trips.push_back(std::move(trip)); }
+    log("sample days " + std::to_string(meets.days) + ", trains " + std::to_string(meets.trips.size()));
+    // Stops where trains may as well stand on the track beside, with the direction of travel: where the exact place is not
+    // known, or the timetable has two trains in opposite directions at the same platform at the same time.
+    std::map<std::pair<int, int>, std::vector<std::array<float, 3>>> calls; std::map<int, int> clash;
+    for (auto& t : meets.trips) for (size_t k = 1; k < t.path.size(); k++) if (t.path[k - 1] >= 0 && t.path[k] >= 0) { int stop = hk[uk[t.path[k]].first].first; calls[{stop, t.day}].push_back({t.arr[k], t.dep[k], float(uk[t.path[k]].second / (C[hk[uk[t.path[k]].first].second].size() * 2) % 2)}); }
+    for (auto& [at, l] : calls) { std::sort(l.begin(), l.end()); for (size_t i = 0; i < l.size(); i++) for (size_t j = i + 1; j < l.size() && l[j][0] < l[i][1] + 90; j++) if (l[i][2] != l[j][2]) clash[at.first]++; }
+    std::map<std::tuple<int, int, int>, std::pair<std::vector<int>, std::vector<int>>> halts; std::map<std::tuple<int, int, int>, bool> fixed;
+    for (size_t i = 0; i < pats.size(); i++) if (pats[i].mode == TRAIN) for (size_t k = 0; k <= ph[i].size(); k++) {
+      int in = k && pick[i][k - 1] >= 0 ? ui[{ph[i][k - 1], pick[i][k - 1]}] : -1, on = k < ph[i].size() && pick[i][k] >= 0 ? ui[{ph[i][k], pick[i][k]}] : -1, stop = k ? hk[ph[i][k - 1]].second : hk[ph[i][0]].first;
+      int b = in < 0 ? -1 : pick[i][k - 1] % (C[stop].size() * 2), a = on < 0 ? -1 : pick[i][k] / (C[hk[ph[i][k]].second].size() * 2);
+      for (int x : {a, b}) if (x >= 0 && a != b) fixed[{stop, x / 2, x & 1}] = true;  // starts, ends or turns round here
+      if (a >= 0 && a == b && (stops[ck[stop].second].at.empty() || !stops[ck[stop].second].sure || clash[stop] > 3)) { auto& [p, q] = halts[{stop, a / 2, a & 1}]; if (std::find(p.begin(), p.end(), in) == p.end()) p.push_back(in); if (std::find(q.begin(), q.end(), on) == q.end()) q.push_back(on); } }
+    std::vector<Meets::Halt> places;
+    for (auto& [n, ways] : halts) { if (fixed.count(n)) continue; auto [stop, c, d] = n; Meets::Halt o; o.in = ways.first; o.on = ways.second; o.own = 2 * c + d; double h0, h1; point(G[RAIL], C[stop][c], &h0);
+      for (size_t k = 0; k < C[stop].size(); k++) { if (int(k) == c || std::fmod(C[stop][k].snap, SPARE) > std::fmod(C[stop][c].snap, SPARE) + 15) continue; point(G[RAIL], C[stop][k], &h1); double turn = std::fabs(std::remainder(h1 - h0, 2 * M_PI)); if (turn > .5 && turn < M_PI - .5) continue; o.others.push_back(2 * k + (turn > 1 ? d ^ 1 : d)); }
+      if (!o.others.empty()) places.push_back(std::move(o)); }
+    auto moved = [&](int p, int a, int b) { int nb = C[hk[uk[p].first].second].size() * 2; int64_t pk = uk[p].second; return int64_t(a >= 0 ? a : pk / nb) * nb + (b >= 0 ? b : pk % nb); };
+    { size_t n = 0; for (auto& x : clash) n += x.second > 3; log("platforms with opposing trains at the same time " + std::to_string(n)); }
+    log("stops where the track may change " + std::to_string(places.size()));
+    meets.settle(par, other, places, [&](Search& z, int p, int a, int b, Meets::Route& r) { std::vector<uint32_t> q; int64_t pk = moved(p, a, b); way(p, pk, z, q, nullptr, nullptr); if (q.empty()) return false; r = make(p, pk, q); return true; }, [&](int p, int a, int b) { uk[p].second = moved(p, a, b); }, log);
+    for (size_t i = 0; i < uk.size(); i++) track[i] = std::move(meets.routes[i].es);
+  }
   par(uk.size(), [&](size_t i, Search& s) { auto [h, pk] = uk[i]; auto [ca, cb, old] = hk[h]; int m = ck[ca].first; s.old = old; Path& o = out[i]; o.mode = m; o.straight = 0; const Graph& g = G[CFG[m].net]; std::vector<P> p; std::vector<float> v;
-    if (pk >= 0) { auto &A = C[ca], &B = C[cb]; int nb = B.size() * 2, a = pk / nb, b = pk % nb; std::vector<float> c; std::vector<uint32_t> es; s.run(m, A[a / 2], a & 1, B, c, b, &es);
+    if (pk >= 0) { auto &A = C[ca], &B = C[cb]; int nb = B.size() * 2, a = pk / nb, b = pk % nb; std::vector<uint32_t> es = track[i]; if (es.empty()) way(i, pk, s, es, nullptr, nullptr);
       for (size_t k = 0; k < es.size(); k++) { const Edge& E = g.E[es[k] >> 1]; bool r = es[k] & 1; used[CFG[m].net][es[k] >> 1] |= 1 << m; std::vector<P> q(&g.pts[E.g0], &g.pts[E.g0] + E.gn); if (r) std::reverse(q.begin(), q.end()); float lo = 0, hi = E.len; if (k == 0) lo = r ? E.len - A[a / 2].off : A[a / 2].off; if (k + 1 == es.size()) hi = r ? E.len - B[b / 2].off : B[b / 2].off;
+        if (m == TRAIN) o.parts.push_back({es[k], lo, hi});
         float w = 0; auto add = [&](P x) { if (p.empty() || dist(p.back(), x) > .02) { p.push_back(x); v.push_back(E.v); } else v.back() = E.v; }; for (size_t j = 0; j + 1 < q.size(); j++) { float l = dist(q[j], q[j + 1]); auto lerp = [&](float z) { return mix(q[j], q[j + 1], l > 0 ? (z - w) / l : 0); }; if (w + l >= lo && w <= hi) { add(lerp(std::max(lo, w))); add(lerp(std::min(hi, w + l))); } w += l; } } }
     if (p.size() < 2) { P a = stops[ck[ca].second].p, b = stops[ck[cb].second].p; float mx = m == BOAT ? 25000 : m == BUS ? 3000 : m == TRAIN ? 4000 : 9000; if (dist(a, b) > mx || (m != CABLE && m != BOAT && m != FUNI && (C[ca].empty() || C[cb].empty()))) { o.mode = 255; none++; return; } p = {a, b}; float sp[] = {15, 8, 9, 6, 5, 6}; v = {sp[m], sp[m]}; o.straight = 1; }
     finish(o, p, v); });
   size_t verts = 0; { std::ofstream f(std::string(argv[4]) + ".paths", std::ios::binary); uint32_t n = out.size(); f.write((char*)&n, 4); for (auto& o : out) { uint32_t k = o.p.size(); verts += k; f.write((char*)&o.mode, 1); f.write((char*)&o.straight, 1); uint16_t z = 0; f.write((char*)&z, 2); f.write((char*)&o.len, 4); f.write((char*)&o.tmin, 4); f.write((char*)&k, 4); for (auto& q : o.p) { int32_t c[2] = {int32_t(std::lround(q.x / KX * 1e6)), int32_t(std::lround(q.y / KY * 1e6))}; f.write((char*)c, 8); } f.write((char*)o.f.data(), 2 * k); } }
+  // Which blocks every train path runs over. A block is the track between two places where used tracks join, so trains
+  // that are on the same block in opposite directions at the same time would meet head-on.
+  { const Graph& g = G[RAIL]; size_t N = g.E.size(); std::vector<uint8_t> deg(g.head.size(), 0), flip(N, 0); std::vector<int32_t> block(N, -1); int32_t blocks = 0; const uint32_t END = UINT32_MAX;
+    auto on = [&](uint32_t e) { return used[RAIL][e] & (1 << TRAIN); };
+    for (size_t e = 0; e < N; e++) if (on(e)) for (uint32_t n : {g.E[e].a, g.E[e].b}) if (deg[n] < 9) deg[n]++;
+    auto next = [&](uint32_t d) { uint32_t n = (d & 1) ? g.E[d >> 1].a : g.E[d >> 1].b; if (deg[n] == 2) for (uint32_t i = g.head[n]; i < g.head[n + 1]; i++) if (g.adj[i] >> 1 != d >> 1 && on(g.adj[i] >> 1)) return g.adj[i]; return END; };
+    for (uint32_t e = 0; e < N; e++) { if (!on(e) || block[e] >= 0) continue; uint32_t d = 2 * e + 1; for (uint32_t o; (o = next(d)) != END && o >> 1 != e;) d = o; for (d ^= 1; d != END && block[d >> 1] < 0; d = next(d)) { block[d >> 1] = blocks; flip[d >> 1] = d & 1; } blocks++; }
+    std::ofstream f(std::string(argv[4]) + ".parts", std::ios::binary);
+    for (auto& o : out) { std::vector<std::pair<int32_t, float>> q; float at = 0; if (o.mode != 255 && !o.straight) for (auto& p : o.parts) { int32_t k = block[p.d >> 1] * 2 + ((p.d & 1) ^ flip[p.d >> 1]); at += p.to - p.from; if (!q.empty() && q.back().first == k) q.back().second = at; else q.push_back({k, at}); }
+      uint32_t k = q.size(); f.write((char*)&k, 4); f.write((char*)q.data(), k * 8); }
+    log("track blocks " + std::to_string(blocks)); }
   { std::ofstream f(std::string(argv[4]) + ".patterns", std::ios::binary); for (size_t i = 0; i < pats.size(); i++) for (size_t k = 0; k < ph[i].size(); k++) { int32_t u = ui[{ph[i][k], pick[i][k]}]; if (out[u].mode == 255) u = -1; f.write((char*)&u, 4); } }
   std::vector<std::vector<P>> all;
   { std::ofstream f(std::string(argv[4]) + ".tails", std::ios::binary); std::map<std::tuple<int, int, int>, int> id; std::vector<int32_t> ends;
