@@ -8,11 +8,11 @@
    "patterns": 22043,
    "stations": 3427,
    "stops": 6539,
-   "paths": 17933,
-   "vertices": 2382193,
-   "repaired": 3,
+   "paths": 17924,
+   "vertices": 2383678,
+   "repaired": 1,
    "exactSeconds": 13317,
-   "bytes": 6349456
+   "bytes": 6345398
   },
   "bus": {
    "services": 971100,
@@ -27,15 +27,15 @@
   }
  },
  "network": {
-  "lines": 33256,
-  "vertices": 134391,
-  "bytes": 451548
+  "lines": 33393,
+  "vertices": 134780,
+  "bytes": 452575
  },
  "quality": {
   "train": {
    "hops": 212075,
    "matched": 99.53,
-   "straight": 0.12,
+   "straight": 0.13,
    "none": 0.35,
    "detour": 0.0,
    "too_slow": 0.25
@@ -54,7 +54,7 @@
    "straight": 0.04,
    "none": 1.97,
    "detour": 0.01,
-   "too_slow": 1.13
+   "too_slow": 1.14
   },
   "boat": {
    "hops": 1396,

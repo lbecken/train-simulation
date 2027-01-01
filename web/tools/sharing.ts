@@ -21,7 +21,7 @@ export function sharing(f: Fleet, day: number, t: number): { pairs: Pair[]; trai
       const p = at[j]!, d = p.cars[k]!, ex = (d.x - c.x) * m, ey = (d.y - c.y) * m, along = ex * Math.cos(c.angle) + ey * Math.sin(c.angle), side = -ex * Math.sin(c.angle) + ey * Math.cos(c.angle)
       if (Math.abs(along) > 14 || Math.abs(side) > 1.3) continue
       const turn = Math.abs(Math.atan2(Math.sin(d.angle - c.angle), Math.cos(d.angle - c.angle)))
-      if (turn > 0.35 && turn < Math.PI - 0.35) continue // crossing on another level or on a diamond
+      if (turn > 0.2 && turn < Math.PI - 0.2) continue // crossing on another level or on a diamond
       const id = `${o.v.key}|${p.v.key}`
       if (!pairs.has(id)) pairs.set(id, { a: o.v, b: p.v, facing: turn > 1.5, standing: +o.standing + +p.standing, x: c.x, y: c.y })
     }

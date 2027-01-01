@@ -35,4 +35,4 @@ def test_slow_trains_take_the_old_line(tmp_path):
     # the same stops, but two patterns, so that each can have its own route
     assert [line.split("\t")[2] for line in (work / "patterns.tsv").read_text().splitlines() if line.startswith("0")] == ["", "010"]
     # sample days: not on Tuesday 12 January, cancelled that day; on Thursday 18 March, added; never at weekends; no buses
-    assert (work / "trains.tsv").read_text().splitlines() == ["1\t0\t600,600,620,620,660,660,674,674", "1\t1\t600,600,620,620,704,704,718,718"]
+    assert (work / "trains.tsv").read_text().splitlines() == ["1\t0\t200\t600,600,620,620,660,660,674,674", "1\t1\t200\t600,600,620,620,704,704,718,718"]

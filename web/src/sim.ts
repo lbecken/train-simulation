@@ -56,7 +56,7 @@ interface Piece { x0: number; y0: number; x1: number; y1: number; d0: number; d1
 export interface Vehicle {
   key: number; trip: number; mode: number; group: number; first: number; count: number
   arr: Float64Array; dep: Float64Array; length: number; cursor: number; pace?: { hop: number; at: Float64Array }
-  /** Seconds at which it has to have left each stop, and the printed arrivals. */ latest: Float64Array; due: Float64Array
+  /** First and last second at which it may leave each stop, and the printed arrivals, Infinity where the exact second is known. */ soonest: Float64Array; latest: Float64Array; due: Float64Array
   /** Rides on which it slows down to let another train pass: seconds after departure at every vertex, by hop. */ holds?: Map<number, Float64Array>
 }
 
@@ -65,6 +65,7 @@ interface Day { trip: Int32Array; start: Int32Array; end: Int32Array; from: Floa
 
 const TRIPS = 2 ** 21
 const OVERNIGHT = 32 * 60 // the few trains that run on after eight in the morning of the next day keep their planned seconds
+const GAIN = 0.4 // metres per second, every second, that a train gets faster after it was held back
 const EVENING = 20 * 3600 // from this time on the trains of the next day are prepared, so that midnight passes smoothly
 export const makeKey = (pack: number, trip: number, day: number) => pack + 2 * (trip + TRIPS * (day + 1))
 export const keyPack = (key: number) => key % 2
@@ -237,7 +238,7 @@ export class Fleet {
   /** Turns whole-minute times into a movement in seconds: planned seconds where published, short stops, no two events at once. */
   plan(trip: number, day: number): Vehicle {
     const pattern = this.tripPattern[trip]!, first = this.patternStart[pattern]!, count = this.patternStart[pattern + 1]! - first, mode = this.patternMode[pattern]!
-    const m = this.minutes(trip), arr = new Float64Array(count), dep = new Float64Array(count), number = this.tripNumber[trip]!, form = this.tripFormation[trip]!
+    const m = this.minutes(trip), arr = new Float64Array(count), dep = new Float64Array(count), due = new Float64Array(count), number = this.tripNumber[trip]!, form = this.tripFormation[trip]!
     const exact = (stop: number, departure: 0 | 1, planned: number) => {
       if (!form) return -1
       const s = this.seconds.get((number * 8192 + this.stopStation[this.patternStop[first + stop]!]!) * 2 + departure)
@@ -279,11 +280,12 @@ export class Fleet {
     for (let i = 1; i < count; i++) {
       const prev = dep[i - 1]!, gap = dep[i]! - prev, a = m[2 * i]! * 60, waits = m[2 * i + 1]! * 60 > a, e = waits ? exact(i, 0, a) : -1, latest = dep[i]! - Math.min(dwell * 0.5, gap * 0.2)
       // with time to spare the doors stay open for the usual time, otherwise at least half of it
+      due[i] = e >= 0 ? Infinity : a
       const t = e >= 0 ? e : waits ? Math.max(a, prev + run(i - 1)) : i === count - 1 ? dep[i]! : Math.max(dep[i]! - dwell, prev + run(i - 1))
       arr[i] = Math.min(Math.max(t, prev + Math.min(20, gap * 0.6)), i === count - 1 ? dep[i]! : latest)
     }
     const group = this.labelGroup[this.tripLabel[trip]!]!, f = this.meta.formations[form]
-    return { key: makeKey(this.pack, trip, day), trip, mode, group, first, count, arr, dep, length: f ? f.length : TYPICAL[group]!, cursor: 0, latest: high, due: Float64Array.from({ length: count }, (_, i) => m[2 * i]! * 60) }
+    return { key: makeKey(this.pack, trip, day), trip, mode, group, first, count, arr, dep, length: f ? f.length : TYPICAL[group]!, cursor: 0, soonest: low, latest: high, due }
   }
 
   /** Brings the set of running vehicles up to date. `sec` counts from midnight of `day`. */
@@ -328,24 +330,55 @@ export class Fleet {
    * if the timetable is tighter than the profile, which whole minutes can cause on short rides, everything is a little faster.
    */
   ride(path: number, from: number, to: number, time: number, out: Float64Array, start: number, took = this.profile(path).took) {
-    const { way } = this.profile(path)
-    let base = 0, total = 0, slow = 0 // slow: seconds per metre at the top speed
-    for (let k = from + 1; k <= to; k++) { base += took[k]!; total += way[k]! }
-    if (time > base && total > 0) {
-      slow = time / total
-      for (let r = 0; r < 20; r++) {
-        let free = 0, held = 0
-        for (let k = from + 1; k <= to; k++) if (way[k]! * slow > took[k]!) held += way[k]!; else free += took[k]!
-        const next = held > 0 ? (time - free) / held : slow
-        if (slow - next < 1e-9 * slow) break
-        slow = next
-      }
-    }
+    const { way } = this.profile(path), slow = this.slowness(path, from, to, time, took)
     let sum = 0
     for (let k = from + 1; k <= to; k++) sum += Math.max(took[k]!, way[k]! * slow)
     const fit = sum > 0 ? time / sum : 0
     out[from] = start
     for (let k = from + 1, t = start; k <= to; k++) out[k] = t += Math.max(took[k]!, way[k]! * slow) * fit
+  }
+  /** Seconds per metre at the top speed that such a ride keeps to, 0 if there is no time to spare. */
+  slowness(path: number, from: number, to: number, time: number, took: Float64Array): number {
+    const { way } = this.profile(path)
+    let base = 0, total = 0
+    for (let k = from + 1; k <= to; k++) { base += took[k]!; total += way[k]! }
+    if (time <= base || !total) return 0
+    let slow = time / total
+    for (let r = 0; r < 20; r++) {
+      let free = 0, held = 0
+      for (let k = from + 1; k <= to; k++) if (way[k]! * slow > took[k]!) held += way[k]!; else free += took[k]!
+      const next = held > 0 ? (time - free) / held : slow
+      if (slow - next < 1e-9 * slow) break
+      slow = next
+    }
+    return slow
+  }
+  /**
+   * A ride with appointments: some vertices may be passed only after a given second, because another train comes out of the
+   * single track there, and others have to be passed by one (`by`), because another train waits for it. In between it keeps to
+   * the most even speed that fits them all. `marks` are in order, in seconds after departure. Takes longer than `time` if need be.
+   */
+  gated(path: number, marks: readonly { k: number; t: number; by: boolean }[], time: number): Float64Array {
+    const { along, way, took } = this.profile(path), end = along.length - 1, out = new Float64Array(end + 1), after = took.slice()
+    for (let from = 0, t = 0; from < end;) {
+      // like a string pulled tight between the marks: the next one to touch is where the lowest and the highest speed cross
+      let low = -1, high = Infinity, lowAt = { k: end, t: time }, highAt = lowAt, next: typeof lowAt | undefined
+      for (const m of marks) {
+        if (m.k <= from || m.k >= end) continue
+        const q = this.slowness(path, from, m.k, m.t - t, after)
+        if (m.by) { if (q < high) { high = q; highAt = m; if (high < low) { next = lowAt; break } } } else if (q > low) { low = q; lowAt = m; if (low > high) { next = highAt; break } }
+      }
+      if (!next) { const q = this.slowness(path, from, end, time - t, after); next = q > high ? highAt : q < low ? lowAt : { k: end, t: time } }
+      const to = next.k
+      let least = 0
+      for (let k = from + 1; k <= to; k++) least += after[k]!
+      this.ride(path, from, to, Math.max(least, next.t - t), out, t, after)
+      t = out[to]!
+      const speed = way[to]! / Math.max(1e-3, t - out[to - 1]!)
+      for (let k = to + 1; k <= end; k++) after[k] = Math.max(took[k]!, way[k]! / Math.sqrt(speed * speed + 2 * GAIN * (along[k]! - along[to]!)))
+      from = to
+    }
+    return out
   }
   /** Seconds after departure at which a ride of `time` seconds passes each vertex of a path. */
   pace(path: number, time: number): Float64Array {

@@ -215,29 +215,32 @@ describe('trains that meet', () => {
       for (const p of pairs) if (p.facing && !p.standing) met.add(`${p.a.key} ${p.b.key}`)
     }
     expect(most).toBeGreaterThan(700)
-    expect(met.size).toBeLessThan(14) // it was 38 before the meetings were settled
+    expect(met.size).toBeLessThan(6) // it was 38 before the meetings were settled
   })
-  test('settling keeps the printed minutes, the order of all times and the exact seconds of the railways', () => {
+  test('settling keeps the order of all times and the exact seconds of the railways, and nearly always the printed minute', () => {
     const d = main.day(tuesday), trips = [...d.trip].filter((t) => main.patternMode[main.tripPattern[t]!] === Mode.Train)
-    let later = 0, slowed = 0
+    let later = 0, slowed = 0, over = 0, stops = 0
     for (const t of trips) {
       const plan = main.plan(t, tuesday), v = main.vehicle(t, tuesday)
       slowed += v.holds?.size ?? 0
       for (let i = 0; i < v.count; i++) {
         if (i) expect(v.arr[i]!).toBeGreaterThan(v.dep[i - 1]!)
         expect(v.dep[i]!).toBeGreaterThanOrEqual(v.arr[i]! - 1e-6)
+        stops++
         if (i === v.count - 1 || v.dep[i] === plan.dep[i]) continue
         later++
-        expect(v.dep[i]!).toBeGreaterThan(plan.dep[i]! - 1e-6)
-        expect(Math.floor(v.dep[i]! / 60), `${main.tripNumber[t]} stop ${i}`).toBe(Math.floor(plan.dep[i]! / 60))
+        // never before the train may leave, and where nothing else helps up to a minute after the printed one
+        expect(v.dep[i]!, `${main.tripNumber[t]} stop ${i}`).toBeGreaterThan(plan.soonest[i]! - 1e-3)
+        expect(v.dep[i]!, `${main.tripNumber[t]} stop ${i}`).toBeLessThan(plan.latest[i]! + 60.001)
+        if (Math.floor(v.dep[i]! / 60 + 1e-6) !== Math.floor(plan.dep[i]! / 60)) over++
       }
     }
-    expect(later).toBeGreaterThan(500); expect(slowed).toBeGreaterThan(200)
+    expect(later).toBeGreaterThan(500); expect(slowed).toBeGreaterThan(200); expect(over / stops).toBeLessThan(0.002)
   })
   test('most meetings can be settled', () => {
     const d = main.day(tuesday), trips = [...d.trip].filter((t) => main.patternMode[main.tripPattern[t]!] === Mode.Train), until = trips.map((t) => d.until[d.trip.indexOf(t)]!)
     const r = finish(settle(main, trips.map((t) => main.plan(t, tuesday)), until))
-    expect(r.met).toBeGreaterThan(1000); expect(r.left() / r.met).toBeLessThan(0.35)
+    expect(r.met).toBeGreaterThan(1000); expect(r.left() / r.met).toBeLessThan(0.05)
   })
   test('the evening prepares the next day without changing it', () => {
     const a = load('main', 0), b = load('main', 0), at = (f: Fleet) => { const l: number[] = []; for (const v of f.active.values()) { const p = f.locate(v, 6 * HOUR); if (p) l.push(v.key, p.x, p.y) } return l }

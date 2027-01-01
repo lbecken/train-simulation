@@ -24,6 +24,8 @@ FAR, SLOW = 40, 75
 # Days whose trains decide which track each route takes where trains meet: days after the start of the timetable, moved on
 # to the next Tuesday, Thursday, Saturday and Sunday. They lie in different seasons, so that works on one line do not count for all.
 SAMPLES = [(28, 1), (95, 3), (180, 5), (270, 6)]
+# Usual lengths of trains in metres, as in the app. Long-distance trains, which are not listed, have 200.
+LENGTH = {"IR": 180, "PE": 180, "RE": 100, "TER": 100, "S": 75, "SN": 75, "R": 50, "CC": 50, "RB": 50, "AG": 50}
 
 
 def connect(work, read_only=False):
@@ -94,7 +96,7 @@ def build(gtfs, work):
 
 
 def trains(con, work):
-    """Writes trains.tsv: sample day, pattern and the minutes of arrival and departure at every stop, for every train."""
+    """Writes trains.tsv: sample day, pattern, usual length in metres and the minutes of arrival and departure at every stop, for every train."""
     first = datetime.datetime.strptime(con.sql("select min(feed_start_date) from feed").fetchall()[0][0], "%Y%m%d")
     with open(f"{work}/trains.tsv", "w") as out:
         for n, (after, weekday) in enumerate(SAMPLES):
@@ -106,10 +108,10 @@ def trains(con, work):
                   (select service_id from cal where {name} = '1' and start_date <= $1 and end_date >= $1
                    union select service_id from cal_date where date = $1 and exception_type = '1')
                   except select service_id from cal_date where date = $1 and exception_type = '2')
-                select p.id, r.times from run r join service using (service_id)
+                select p.id, r.cat, r.times from run r join service using (service_id)
                 join pattern p on p.mode = r.mode and p.stops = r.stops and p.way = r.way
-                where r.mode = 0 order by p.id, r.t0, r.times""", [key]).fetchall()
-            out.writelines(f"{n}\t{pattern}\t{times}\n" for pattern, times in rows)
+                where r.mode = 0 order by p.id, r.t0, r.times, r.cat""", [key]).fetchall()
+            out.writelines(f"{n}\t{pattern}\t{LENGTH.get(cat, 200)}\t{times}\n" for pattern, cat, times in rows)
 
 
 if __name__ == "__main__":

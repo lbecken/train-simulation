@@ -22,8 +22,8 @@ type Points = { type: 'FeatureCollection'; features: { type: 'Feature'; id: numb
 export let map: MapLibre
 const layer: VehicleLayer = new VehicleLayer(() => { layer.share = stream.share() })
 const stream: Stream<Frame> = new Stream(() => s.run.clock, request, (f) => { layer.setFrame(f); map.triggerRepaint() }, 0.25, 3, 1)
-/** A flight to a new place is under way. */
-let gliding = false
+/** A flight to a new place is under way. Starting one ends the one before, so this is set after the start. */
+let gliding = false, bound = 0 // and the zoom it ends at
 let routeFor = 0
 /** The 3D view is open: the map keeps its place but does nothing. */
 export const asleep = { value: false }
@@ -36,8 +36,9 @@ const padding = () => (compact() ? { top: 90, left: 8, right: 8, bottom: Math.ro
 export const showCountry = (animate = true) => map.fitBounds(SWISS, { animate, bearing: 0, pitch: 0 })
 export const zoomBy = (d: number) => map.easeTo({ zoom: map.getZoom() + d, duration: 250 })
 /** Exactly this view, for the examples of the guide. */
-export const show = (p: { x: number; y: number }, zoom: number) => { gliding = true; map.flyTo({ center: [xToLon(p.x), yToLat(p.y)], zoom, bearing: 0, pitch: 0, duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1800 }) }
-export const goTo = (p: { x: number; y: number }, zoom: number) => { gliding = true; map.flyTo({ center: [xToLon(p.x), yToLat(p.y)], zoom: Math.max(zoom, map.getZoom()), duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1400 }) }
+export const show = (p: { x: number; y: number }, zoom: number) => { bound = zoom; map.flyTo({ center: [xToLon(p.x), yToLat(p.y)], zoom, bearing: 0, pitch: 0, duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1800 }); gliding = map.isMoving() }
+/** Near enough to see a place, or as near as the map is already, or will be once it has landed. */
+export const goTo = (p: { x: number; y: number }, zoom: number) => { bound = Math.max(zoom, gliding ? bound : map.getZoom()); map.flyTo({ center: [xToLon(p.x), yToLat(p.y)], zoom: bound, duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1400 }); gliding = map.isMoving() }
 
 const points = (hits: Hit[]): Points => ({ type: 'FeatureCollection', features: hits.map((h) => ({ type: 'Feature', id: h.pack * 1e6 + h.station, properties: { pack: h.pack, station: h.station, uic: h.uic, name: h.name, visits: h.visits }, geometry: { type: 'Point', coordinates: [xToLon(h.x), yToLat(h.y)] } })) })
 
